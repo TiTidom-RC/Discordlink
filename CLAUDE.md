@@ -54,7 +54,7 @@ Plugin Jeedom **Discord Link** (`discordlink`) : communication bidirectionnelle 
 - Ajouter une commande du bot : logique dans `resources/discordlink.js` ; si elle doit agir sur Jeedom, ajouter le cas correspondant dans `core/php/jeediscordlink.php` ; si elle lance un scénario, vérifier le passage des variables.
 - Dépendances du démon : `resources/package.json`, installées par Jeedom à l'étape « dépendances ». Toute nouvelle dépendance après accord de l'utilisateur.
 
-## Documentation utilisateur (repo voisin `../Documentation`, branche `beta`)
+## Documentation utilisateur (repo voisin `../Documentation`)
 
 - Changelog stable : `../Documentation/fr_FR/DiscordLink/changelog.md` ; beta : `../Documentation/fr_FR/DiscordLink/beta/changelog.md` ; doc : `../Documentation/fr_FR/DiscordLink/index.md`.
 - Format et ton : voir `../Documentation/CLAUDE.md`. Commits séparés de ceux de ce repo.
