@@ -18,10 +18,23 @@
 
 require_once dirname(__FILE__) . '/../../../core/php/core.inc.php';
 
+/**
+ * Accès à l'API du plugin limité au serveur local (mode de l'API dans la configuration de Jeedom) : seul le démon
+ * l'utilise, par 127.0.0.1. Réappliqué à chaque mise à jour, journalisé quand il change.
+ */
+function discordlink_restrictApiToLocalhost() {
+    $apiMode = config::byKey('api::discordlink::mode');
+    if ($apiMode != 'localhost') {
+        config::save('api::discordlink::mode', 'localhost');
+        log::add('discordlink', 'info', '[API] Accès à l\'API du plugin limité au serveur local (était : ' . ($apiMode == '' ? 'enable' : $apiMode) . ')');
+    }
+}
+
 function discordlink_install() {
     $info = discordlink::getInfo();
     $version = $info['pluginVersion'];
     config::save('pluginVersion', $version, 'discordlink');
+    discordlink_restrictApiToLocalhost();
     config::save('socketport', discordlink::SOCKET_PORT, 'discordlink');
     config::save('stripHtml', '1', 'discordlink');
 
@@ -46,6 +59,7 @@ function discordlink_update() {
     log::add('discordlink', 'info', 'Début de la mise à jour du plugin DiscordLink vers la version ' . $version);
 
     config::save('pluginVersion', $version, 'discordlink');
+    discordlink_restrictApiToLocalhost();
 
     // 1. Initialisation et Migration Configuration Globale
     // ---------------------------------------------------
