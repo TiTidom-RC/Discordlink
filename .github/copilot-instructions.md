@@ -40,6 +40,9 @@ This is a hybrid **PHP/Node.js** application. Understanding the split is crucial
 *   **Database**: Use `eqLogic::byLogicalId` or `config::byKey` to retrieve settings/objects.
 *   **Daemon Management**: The class implements `deamon_info`, `deamon_start`, `deamon_stop` (Note: Jeedom legacy typo `deamon` is often used in method names, check context).
 
+### Jeedom UI (JavaScript)
+*   **Listeners**: on an element that survives page navigation (`document`, `document.body`, `window`, a `jeeDialog` window), use the Core mechanism with a named function prefixed with the plugin id: `document.body.unRegisterEvent('click', 'discordLinkPageClick').registerEvent('click', function discordLinkPageClick(event) { … })`. The Core removes them on page change, and removing by name avoids duplicates when the script runs again. Never a `window._…Attached` guard, nor a function stored on `window`. jQuery bridge: use a namespace, `$('body').off('evt.discordLinkBridge').on('evt.discordLinkBridge', …)`.
+
 ### Discord.js Service (Node.js)
 *   **Version**: Uses **discord.js v14**. Ensure all code (Bitfields, Intents, Partials) is v14 compatible.
 *   **Arguments**: Process arguments: `node discordlink.js <jeedomURL> <token> <logLevel> ...`.

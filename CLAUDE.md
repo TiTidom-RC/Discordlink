@@ -53,6 +53,7 @@ Plugin Jeedom **Discord Link** (`discordlink`) : communication bidirectionnelle 
 - Node : tout le code doit être compatible `discord.js` v14 (Intents, Partials, bitfields).
 - Ajouter une commande du bot : logique dans `resources/discordlink.js` ; si elle doit agir sur Jeedom, ajouter le cas correspondant dans `core/php/jeediscordlink.php` ; si elle lance un scénario, vérifier le passage des variables.
 - Dépendances du démon : `resources/package.json`, installées par Jeedom à l'étape « dépendances ». Toute nouvelle dépendance après accord de l'utilisateur.
+- JavaScript : écouteurs posés sur un élément qui survit à la navigation (`document`, `document.body`, `window`, une fenêtre `jeeDialog`) : mécanisme du Core, avec une fonction nommée préfixée par l'identifiant du plugin, `document.body.unRegisterEvent('click', 'discordLinkPageClick').registerEvent('click', function discordLinkPageClick(event) { … })`. Le Core les retire au changement de page, et le retrait par nom évite les doublons quand le script est réexécuté. Jamais de garde `window._…Attached`, ni de fonction rangée sur `window`. Pont jQuery : espace de noms, `$('body').off('evt.discordLinkBridge').on('evt.discordLinkBridge', …)`.
 
 ## Documentation utilisateur (repo voisin `../Documentation`)
 
