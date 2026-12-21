@@ -39,6 +39,7 @@ This is a hybrid **PHP/Node.js** application. Understanding the split is crucial
 *   **Logging**: ALWAYS use `log::add('discordlink', $level, $message)`. Levels: `debug`, `info`, `warning`, `error`.
 *   **Database**: Use `eqLogic::byLogicalId` or `config::byKey` to retrieve settings/objects.
 *   **Daemon Management**: The class implements `deamon_info`, `deamon_start`, `deamon_stop` (Note: Jeedom legacy typo `deamon` is often used in method names, check context).
+*   **Properties of the plugin classes extending `eqLogic` or `cmd`**: their name always starts with `_`, static ones included. The Core (`DB::getFields`) takes any other property for a column of the `eqLogic` or `cmd` table, and saving an equipment or a command fails ("Unknown column …"). Local variables and constants are not concerned.
 
 ### Jeedom UI (JavaScript)
 *   **Listeners**: on an element that survives page navigation (`document`, `document.body`, `window`, a `jeeDialog` window), use the Core mechanism with a named function prefixed with the plugin id: `document.body.unRegisterEvent('click', 'discordLinkPageClick').registerEvent('click', function discordLinkPageClick(event) { … })`. The Core removes them on page change, and removing by name avoids duplicates when the script runs again. Never a `window._…Attached` guard, nor a function stored on `window`. jQuery bridge: use a namespace, `$('body').off('evt.discordLinkBridge').on('evt.discordLinkBridge', …)`.
