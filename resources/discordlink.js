@@ -6,7 +6,9 @@
  */
 
 const express = require("express");
+const crypto = require("crypto");
 const fs = require("fs");
+const { inspect } = require("util");
 const {
   Client,
   GatewayIntentBits,
@@ -146,6 +148,13 @@ let knownChannelIds = null;
 const getTimestamp = (date = new Date()) => date.toLocaleString("sv-SE");
 
 /**
+ * Texte sans le token Discord ni la clé API : les logs sont partagés pour le support
+ * @param {string} text
+ * @returns {string}
+ */
+const maskSecrets = (text) => [token, pluginKey].filter(Boolean).reduce((masked, secret) => masked.split(secret).join("***"), String(text));
+
+/**
  * Log a message with a specific level to stdout
  * @param {string} text - The message to log
  * @param {string|number} [logLevel='LOG'] - The log level (DEBUG, INFO, WARNING, ERROR, NONE or number)
@@ -202,9 +211,9 @@ const logger = (text, logLevel = "LOG") => {
       return;
     }
 
-    console.log(`[${getTimestamp()}][${levelLabel}] ${text}`);
+    console.log(`[${getTimestamp()}][${levelLabel}] ${maskSecrets(text)}`);
   } catch (e) {
-    console.log(arguments[0]);
+    console.log(maskSecrets(text));
   }
 };
 
@@ -251,20 +260,21 @@ if (!token) {
 
 /* Routing */
 const app = express();
+// Seul Jeedom utilise ce serveur : clé API du plugin exigée pour chaque requête, avant d'en lire le contenu
+app.use((req, res, next) => {
+  const provided = Buffer.from(req.get("X-Api-Key") || "");
+  const expected = Buffer.from(pluginKey || "");
+  if (expected.length > 0 && provided.length === expected.length && crypto.timingSafeEqual(provided, expected)) {
+    return next();
+  }
+  config.logger(`Requête refusée (clé API absente ou invalide) :: ${req.method} ${req.path}`, "WARNING");
+  res.status(403).json({ error: "Invalid API key" });
+});
 // Increase limit for larger payloads (like images or large embeds)
 app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ extended: true, limit: '5mb' }));
 
 let server = null;
-
-/***** Stop the server *****/
-app.get("/stop", (req, res) => {
-  config.logger("Received stop request via HTTP", "INFO");
-  res.status(200).json({ success: true });
-  setTimeout(() => {
-    gracefulShutdown("HTTP-API");
-  }, 100);
-});
 
 /**
  * Gracefully stop the server and destroy the Discord client
@@ -301,16 +311,6 @@ const gracefulShutdown = (signal) => {
 
 process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
 process.on("SIGINT", () => gracefulShutdown("SIGINT"));
-
-/***** Restart server *****/
-app.get("/restart", (req, res) => {
-  config.logger("Restart requested via HTTP", "INFO");
-  res.status(200).json({ success: true });
-  // Arrêt propre — Jeedom détecte la chute (heartbeat) et relance automatiquement
-  setTimeout(() => {
-    gracefulShutdown("HTTP-RESTART");
-  }, 100);
-});
 
 /***** Reload QuickAction config *****/
 app.get("/reloadQuickAction", (req, res) => {
@@ -841,7 +841,7 @@ app.post("/sendEmbed", async (req, res) => {
     }
   } catch (error) {
     config.logger("DiscordLink ERROR sendEmbed: " + error.message, "ERROR");
-    console.error(error);
+    console.error(maskSecrets(inspect(error)));
     if (!res.headersSent) {
       res.status(500).json({ error: error.message });
     }
@@ -1440,19 +1440,19 @@ const attachDiscordEvents = () => {
   // Gestion des erreurs
   client.on("error", (error) => {
     config.logger("Client ERROR :: " + error.message, "ERROR");
-    console.error(error);
+    console.error(maskSecrets(inspect(error)));
   });
 
 };
 
 process.on("unhandledRejection", (error) => {
   config.logger("Unhandled promise rejection: " + error.message, "ERROR");
-  console.error(error);
+  console.error(maskSecrets(inspect(error)));
 });
 
 process.on("uncaughtException", (error) => {
   config.logger("Uncaught Exception: " + error.message, "ERROR");
-  console.error(error);
+  console.error(maskSecrets(inspect(error)));
   process.exit(1);
 });
 
@@ -1646,7 +1646,8 @@ const startServer = () => {
   /**
    * Lancement du serveur HTTP (indépendant de Discord)
    */
-  server = app.listen(config.listeningPort, () => {
+  // 127.0.0.1 : joignable depuis la box seulement
+  server = app.listen(config.listeningPort, "127.0.0.1", () => {
     config.logger(
       "***** Démon :: OK - Listening on port :: " +
       server.address().port +
@@ -1674,12 +1675,7 @@ const startServer = () => {
  * @param {Object} jsonData - The data to send
  */
 const httpPost = async (name, jsonData) => {
-  let url =
-    jeedomURL +
-    "/plugins/discordlink/core/php/jeediscordlink.php?apikey=" +
-    pluginKey +
-    "&name=" +
-    name;
+  const url = `${jeedomURL}/plugins/discordlink/core/php/jeediscordlink.php?name=${name}`;
 
   config.logger("URL envoyée :: " + url, "DEBUG");
   config.logger("DATA envoyées :: " + JSON.stringify(jsonData), "DEBUG");
@@ -1688,7 +1684,7 @@ const httpPost = async (name, jsonData) => {
     const res = await fetch(url, {
       method: "post",
       body: JSON.stringify(jsonData),
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "X-Api-Key": pluginKey },
     });
 
     if (!res.ok) {

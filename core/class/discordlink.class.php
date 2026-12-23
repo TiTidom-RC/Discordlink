@@ -24,7 +24,6 @@ class discordlink extends eqLogic {
 
 	const DEFAULT_COLOR = '#ff0000';
 	const SOCKET_PORT = 3466;
-	private static ?string $_daemonBaseURL = null;
 
 	public static function getInfo() {
 		$file = __DIR__ . '/../../plugin_info/info.json';
@@ -87,25 +86,36 @@ class discordlink extends eqLogic {
 		return (is_object($plugin) && $plugin->isActive());
 	}
 
-	public static function getDaemonBaseURL() {
-		if (self::$_daemonBaseURL === null) {
-			$host = '127.0.0.1';
-			if (jeedom::getHardwareName() == 'docker') {
-				$internalAddr = config::byKey('internalAddr');
-				if (!empty($internalAddr)) {
-					$host = $internalAddr;
-				}
-			}
-			self::$_daemonBaseURL = 'http://' . $host . ':' . config::byKey('socketport', 'discordlink', self::SOCKET_PORT);
-		}
-		return self::$_daemonBaseURL;
+	/**
+	 * Requête vers le serveur local du démon, avec la clé API qu'il exige. Toujours 127.0.0.1 : le démon n'écoute que là (sous Docker, il
+	 * tourne dans le même conteneur que Jeedom).
+	 */
+	public static function daemonRequest(string $_endpoint, array $_headers = array()): com_http {
+		$request = new com_http('http://127.0.0.1:' . config::byKey('socketport', 'discordlink', self::SOCKET_PORT) . $_endpoint);
+		$request->setHeader(array_merge(array('X-Api-Key: ' . jeedom::getApiKey('discordlink')), $_headers));
+		$request->setNoReportError(true);
+		return $request;
+	}
+
+	/**
+	 * Clé API du plugin envoyée par le démon dans l'en-tête X-Api-Key.
+	 */
+	public static function checkCallbackApiKey(): bool {
+		return jeedom::apiAccess($_SERVER['HTTP_X_API_KEY'] ?? '', __CLASS__);
+	}
+
+	/**
+	 * Texte sans le token Discord ni la clé API du plugin : les logs sont partagés pour le support.
+	 */
+	public static function maskSecrets(string $_text): string {
+		$secrets = array_filter(array((string) config::byKey('Token', 'discordlink'), (string) jeedom::getApiKey('discordlink')));
+		return str_replace($secrets, '***', $_text);
 	}
 
 	public static function reloadQuickAction() {
 		try {
 			log::add('discordlink', 'info', 'Rechargement de la configuration QuickAction...');
-			$requestHttp = new com_http(self::getDaemonBaseURL() . '/reloadQuickAction');
-			$requestHttp->setNoReportError(true);
+			$requestHttp = self::daemonRequest('/reloadQuickAction');
 			$response = $requestHttp->exec(5);
 			$httpCode = $requestHttp->getHttpCode();
 			if ($httpCode == 200) {
@@ -122,8 +132,7 @@ class discordlink extends eqLogic {
 		$attempt = 0;
 		while ($attempt < $maxRetries) {
 			try {
-				$requestHttp = new com_http(self::getDaemonBaseURL() . '/getchannels');
-				$requestHttp->setNoReportError(true);
+				$requestHttp = self::daemonRequest('/getchannels');
 				$response = $requestHttp->exec(10, 2);
 				$httpCode = $requestHttp->getHttpCode();
 
@@ -358,13 +367,13 @@ class discordlink extends eqLogic {
 
 		// Vérification 2 : le serveur HTTP répond-il ? (heartbeat, timeout 2s)
 		try {
-			$requestHttp = new com_http(self::getDaemonBaseURL() . '/heartbeat');
-			$requestHttp->setNoReportError(true);
+			$requestHttp = self::daemonRequest('/heartbeat');
 			$response = $requestHttp->exec(2, 1);
 			if ($response !== false) {
-				$return['responsive'] = true;
 				$json = json_decode($response, true);
-				if (!is_array($json) || !isset($json['status']) || $json['status'] != 'ok') {
+				$return['responsive'] = is_array($json) && ($json['status'] ?? '') === 'ok';
+				if (!$return['responsive']) {
+					// Clé API du plugin changée depuis le lancement du démon, par exemple : il refuse toute requête jusqu'à son redémarrage
 					log::add('discordlink', 'warning', 'Heartbeat réponse inattendue : ' . $response);
 				}
 			}
@@ -404,7 +413,7 @@ class discordlink extends eqLogic {
 			escapeshellarg(network::getNetworkAccess('external'))                               // argv[8] jeedomExtURL
 		);
 
-		log::add('discordlink', 'debug', 'Commande du démon Discord Link : ' . $cmd);
+		log::add('discordlink', 'debug', 'Commande du démon Discord Link : ' . self::maskSecrets($cmd));
 
 		$fullCmd = sprintf(
 			'NODE_ENV=production nohup %s >> %s 2>&1 & echo $!',
@@ -439,51 +448,20 @@ class discordlink extends eqLogic {
 	public static function deamon_stop() {
 		log::add('discordlink', 'info', 'Arrêt du démon Discord Link');
 
-		// Arrêt gracieux via API HTTP
-		try {
-			$requestHttp = new com_http(self::getDaemonBaseURL() . '/stop');
-			$requestHttp->setNoReportError(true);
-			$requestHttp->setAllowEmptyReponse(true);
-			$requestHttp->exec(1, 1);
-		} catch (Exception $e) {
-			log::add('discordlink', 'error', 'Erreur arrêt du démon : ' . $e->getMessage());
-		}
-
-		// Attente dynamique de l'arrêt du processus (max 3s)
-		// On précise "node" et on utilise l'astuce [s] pour que pgrep ne matche pas sa propre commande
+		// SIGTERM : le démon se déconnecte de Discord avant de se terminer (max 3s)
+		// On précise "node" et on utilise l'astuce [s] pour que pgrep et pkill ne trouvent pas leur propre commande
 		$processPattern = escapeshellarg('node .*discordlink.j[s]');
-		$pidCount = 0;
+		exec('pkill -f ' . $processPattern . ' 2>&1');
 		for ($i = 0; $i < 30; $i++) {
-			$pidCount = (int)trim(shell_exec('pgrep -f ' . $processPattern . ' 2>/dev/null | wc -l'));
-			if ($pidCount == 0) {
+			if ((int)trim(shell_exec('pgrep -f ' . $processPattern . ' 2>/dev/null | wc -l')) == 0) {
 				log::add('discordlink', 'info', 'Démon arrêté avec succès');
-				break;
+				return;
 			}
 			usleep(100000); // Pause de 0.1s
 		}
 
-		// Vérification et kill forcé si le processus est toujours actif
-		if ($pidCount > 0) {
-			log::add('discordlink', 'warning', 'Le Démon est toujours actif, envoi de SIGTERM');
-			// SIGTERM d'abord
-			exec('pkill -f ' . $processPattern . ' 2>&1');
-
-			// Attente dynamique de l'effet du SIGTERM (max 1s)
-			for ($i = 0; $i < 10; $i++) {
-				$pidCount = (int)trim(shell_exec('pgrep -f ' . $processPattern . ' 2>/dev/null | wc -l'));
-				if ($pidCount == 0) {
-					log::add('discordlink', 'info', 'Démon arrêté suite au SIGTERM');
-					break;
-				}
-				usleep(100000); // Pause de 0.1s
-			}
-
-			// Vérifier si toujours actif, puis SIGKILL
-			if ($pidCount > 0) {
-				log::add('discordlink', 'warning', 'Le Démon résiste au SIGTERM, envoi de SIGKILL');
-				exec('pkill -9 -f ' . $processPattern . ' 2>&1');
-			}
-		}
+		log::add('discordlink', 'warning', 'Le Démon résiste au SIGTERM, envoi de SIGKILL');
+		exec('pkill -9 -f ' . $processPattern . ' 2>&1');
 	}
 
 	public function preInsert() {
@@ -906,16 +884,13 @@ class discordlinkCmd extends cmd {
 		$payload = $requestData['payload'];
 		$method = $requestData['method'] ?? 'POST';
 
-		$url = discordlink::getDaemonBaseURL() . $endpoint;
-		log::add('discordlink', 'debug', '[' . $eqName . '][' . $logId . '] Envoi requête ' . $method . ' : ' . $url);
+		log::add('discordlink', 'debug', '[' . $eqName . '][' . $logId . '] Envoi requête ' . $method . ' : ' . $endpoint);
 
-		$request_http = new com_http($url);
+		$request_http = discordlink::daemonRequest($endpoint, ($method === 'POST') ? array('Content-Type: application/json') : array());
 		$request_http->setAllowEmptyReponse(true);
-		$request_http->setNoReportError(true);
 
 		if ($method === 'POST') {
 			$request_http->setPost(json_encode($payload));
-			$request_http->setHeader(array('Content-Type: application/json'));
 		}
 
 		$result = $request_http->exec(6, 2);

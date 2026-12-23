@@ -18,7 +18,8 @@
 
 require_once dirname(__FILE__) . "/../../../../core/php/core.inc.php";
 
-if (!jeedom::apiAccess(init('apikey'), 'discordlink')) {
+if (!discordlink::checkCallbackApiKey()) {
+	http_response_code(403);
 	echo __('Vous n\'êtes pas autorisé à effectuer cette action', __FILE__);
 	log::add('discordlink', 'debug',  'Clé Plugin Invalide');
 	die();

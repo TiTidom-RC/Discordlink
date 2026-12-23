@@ -14,15 +14,21 @@ Plugin Jeedom **Discord Link** (`discordlink`) : communication bidirectionnelle 
 
 ### Communication
 
-- **PHP → Node** : HTTP vers le serveur local du démon, `http://127.0.0.1:3466` par défaut (`SOCKET_PORT`), via la classe Core `com_http` :
+- **PHP → Node** : HTTP vers le serveur local du démon, `http://127.0.0.1:3466` par défaut (`SOCKET_PORT`), toujours par `discordlink::daemonRequest()`, qui ajoute la clé API (en-tête `X-Api-Key`, exigée pour chaque requête) à la classe Core `com_http` :
 
   ```php
-  $requestHttp = new com_http(self::getDaemonBaseURL() . '/endpoint');
+  $requestHttp = self::daemonRequest('/endpoint');
   $response = $requestHttp->exec($timeout);
   ```
 
-- **Node → PHP** : POST vers `<jeedomURL>/plugins/discordlink/core/php/jeediscordlink.php?apikey=<pluginKey>&name=<event>`, via le helper `httpPost` du démon.
+- **Node → PHP** : POST vers `<jeedomURL>/plugins/discordlink/core/php/jeediscordlink.php?name=<event>`, via le helper `httpPost` du démon ; clé API dans l'en-tête `X-Api-Key` (jamais dans l'adresse, écrite dans le journal d'Apache), contrôlée par `discordlink::checkCallbackApiKey()`.
 - Arguments du démon : `node discordlink.js <jeedomURL> <token> <logLevel> <pluginKey> <activityStatus> <port> <jeedomExtURL>`.
+
+### Sécurité
+
+- Le démon n'écoute que sur `127.0.0.1` et refuse (403) toute requête sans la clé API : jamais d'écoute sur le réseau, ni de route sans clé. Discord n'appelle jamais le démon, c'est le démon qui se connecte à Discord. Le démon s'arrête par `SIGTERM`, jamais par une requête.
+- Le token Discord et la clé API ne sont jamais écrits dans un log : `discordlink::maskSecrets()` en PHP, `maskSecrets()` dans le démon (appliquée par `logger`).
+- Tests, sans connexion à Discord (`tests/daemonWithoutDiscord.js` ; ne jamais lancer `discordlink.js` directement dans un test), depuis la racine du repo : `wsl -d Debian -- node --test "tests/*.test.js"`.
 
 ## Environnement
 

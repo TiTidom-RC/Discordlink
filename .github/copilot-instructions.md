@@ -14,10 +14,10 @@ This is a hybrid **PHP/Node.js** application. Understanding the split is crucial
 
 2.  **Daemon (Node.js)**
     *   **Entry Point**: `resources/discordlink.js`. Long-running process using `discord.js` v14.
-    *   **API**: Exposes a local HTTP server (default port `3466`) to receive commands from PHP.
+    *   **API**: Exposes a local HTTP server (default port `3466`, `127.0.0.1` only) to receive commands from PHP. Every request needs the plugin API key (`X-Api-Key` header), otherwise 403.
     *   **Communication**:
         *   **PHP -> Node**: `discordlink.class.php` makes HTTP requests to `http://127.0.0.1:3466`.
-        *   **Node -> PHP**: Daemon sends POST requests to `core/php/jeediscordlink.php?apikey=...&name=event`.
+        *   **Node -> PHP**: Daemon sends POST requests to `core/php/jeediscordlink.php?name=event`, with the API key in the `X-Api-Key` header (checked by `discordlink::checkCallbackApiKey()`).
 
 ## 📂 Key Directories & Files
 
@@ -52,13 +52,19 @@ This is a hybrid **PHP/Node.js** application. Understanding the split is crucial
 ### Communication Protocol
 *   **PHP to Node**: Use the `com_http` class (Jeedom wrapper) for requests to the daemon.
     ```php
-    $requestHttp = new com_http(self::getDaemonBaseURL() . '/endpoint');
+    $requestHttp = self::daemonRequest('/endpoint'); // com_http with the API key
     $response = $requestHttp->exec($timeout);
     ```
 *   **Node to PHP**: Construction of the return URL:
     ```javascript
-    let url = jeedomURL + "/plugins/discordlink/core/php/jeediscordlink.php?apikey=" + pluginKey + "&name=" + name;
+    const url = `${jeedomURL}/plugins/discordlink/core/php/jeediscordlink.php?name=${name}`; // API key in the X-Api-Key header, never in the URL
     ```
+
+## 🔒 Security
+
+*   Never listen on the network, never add a route without the API key. The daemon is stopped by `SIGTERM`, never by a request.
+*   The Discord token and the API key are never written to a log: `discordlink::maskSecrets()` (PHP), `maskSecrets()` (daemon, applied by `logger`).
+*   Tests (no connection to Discord, `tests/daemonWithoutDiscord.js`): `node --test "tests/*.test.js"` from the repository root, in WSL.
 
 ## 🛠️ Common Tasks
 
