@@ -132,8 +132,10 @@ const jeedomURL = process.argv[2];
 const logLevelLimit = parseInt(process.argv[4]) || 2000; // Par défaut : Aucun log si non défini
 const pluginKey = process.argv[5];     // argv[5] pluginKey (apiKey)
 const activityStatus = decodeURI(process.argv[6]); // argv[6] joueA
-const listeningPort = process.argv[7] || 3466;      // argv[7] socketport
+const listeningPort = process.argv[7] || 61116;     // argv[7] socketport
 const jeedomExtURL = process.argv[8];               // argv[8] jeedomExtURL
+const pidFile = process.argv[9];                    // argv[9] fichier PID
+const callbackUrl = `${jeedomURL}/plugins/discordlink/core/php/jeediscordlink.php`;
 
 // Flag pour indiquer si le client Discord est prêt (évite les erreurs getChannels avant ready)
 let discordReady = false;
@@ -237,6 +239,7 @@ config.logger(" - argv[5] (pluginKey): " + pluginKey, "DEBUG");
 config.logger(" - argv[6] (activityStatus): " + activityStatus, "DEBUG");
 config.logger(" - argv[7] (listeningPort): " + listeningPort, "DEBUG");
 config.logger(" - argv[8] (jeedomExtURL): " + jeedomExtURL, "DEBUG");
+config.logger(" - argv[9] (pidFile): " + pidFile, "DEBUG");
 
 // Charger la configuration quickaction depuis le répertoire data du plugin
 const path = require("path");
@@ -1481,9 +1484,56 @@ const loadKnownChannels = async () => {
 /* Main */
 
 /**
- * Initialize the Discord client and start the Express server
+ * Jeedom répond et accepte la clé API du plugin
+ * @returns {Promise<boolean>}
+ */
+const checkJeedom = async () => {
+  try {
+    const res = await fetch(`${callbackUrl}?test=1`, { headers: { "X-Api-Key": pluginKey }, signal: AbortSignal.timeout(10000) });
+    if (res.ok) return true;
+    config.logger(`Jeedom refuse le démon (HTTP ${res.status}) : vérifiez l'accès à l'API du plugin`, "ERROR");
+  } catch (error) {
+    config.logger(`Jeedom injoignable (${error.cause?.code || error.message}) : vérifiez la configuration réseau de Jeedom`, "ERROR");
+  }
+  return false;
+};
+
+/**
+ * Lance le démon. Ordre commun aux démons des plugins : port ouvert, Jeedom vérifié, fichier PID écrit (Jeedom voit alors le démon démarré),
+ * puis connexion à Discord.
  */
 const startServer = () => {
+  // 127.0.0.1 : joignable depuis la box seulement. Express appelle aussi cette fonction quand le port ne peut pas être ouvert
+  server = app.listen(config.listeningPort, "127.0.0.1", async (error) => {
+    if (error) {
+      config.logger(`Port ${config.listeningPort} non ouvert : ${error.message}`, "ERROR");
+      process.exit(1);
+    }
+    if (!(await checkJeedom())) {
+      process.exit(1);
+    }
+    // En une fois : Jeedom ne lit jamais un fichier incomplet
+    fs.writeFileSync(`${pidFile}.${process.pid}`, String(process.pid));
+    fs.renameSync(`${pidFile}.${process.pid}`, pidFile);
+    config.logger(`***** Démon :: OK - Listening on port :: ${config.listeningPort} *****`, "INFO");
+    connectDiscord();
+  });
+  server.on("error", (error) => config.logger("Server error: " + error.message, "ERROR"));
+};
+
+// Quelle que soit la fin du démon : seulement son propre fichier, celui d'un autre démon est laissé
+process.on("exit", () => {
+  try {
+    if (fs.readFileSync(pidFile, "utf8").trim() === String(process.pid)) fs.unlinkSync(pidFile);
+  } catch {
+    // Pas de fichier : démon arrêté avant la fin de son démarrage
+  }
+});
+
+/**
+ * Connecte le bot à Discord, avec moins d'intents si Discord les refuse
+ */
+const connectDiscord = () => {
   discordReady = false;
 
   config.logger("***** Lancement BOT Discord.js v14 *****", "INFO");
@@ -1643,30 +1693,7 @@ const startServer = () => {
         });
     });
 
-  /**
-   * Lancement du serveur HTTP (indépendant de Discord)
-   */
-  // 127.0.0.1 : joignable depuis la box seulement
-  server = app.listen(config.listeningPort, "127.0.0.1", () => {
-    config.logger(
-      "***** Démon :: OK - Listening on port :: " +
-      server.address().port +
-      " *****",
-      "INFO",
-    );
-  });
 
-  server.on("error", (e) => {
-    if (e.code === "EADDRINUSE") {
-      config.logger(
-        `FATAL ERROR: Port ${config.listeningPort} is already in use`,
-        "ERROR",
-      );
-      process.exit(1);
-    } else {
-      config.logger("Server error: " + e.message, "ERROR");
-    }
-  });
 };
 
 /**
@@ -1675,7 +1702,7 @@ const startServer = () => {
  * @param {Object} jsonData - The data to send
  */
 const httpPost = async (name, jsonData) => {
-  const url = `${jeedomURL}/plugins/discordlink/core/php/jeediscordlink.php?name=${name}`;
+  const url = `${callbackUrl}?name=${name}`;
 
   config.logger("URL envoyée :: " + url, "DEBUG");
   config.logger("DATA envoyées :: " + JSON.stringify(jsonData), "DEBUG");

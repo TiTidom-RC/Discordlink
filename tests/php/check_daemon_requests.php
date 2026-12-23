@@ -23,14 +23,23 @@ eval(preg_replace(['/^<\?php/', '/^require_once .*$/m'], '', file_get_contents($
 
 $source = str_replace("\r\n", "\n", file_get_contents(__DIR__ . '/../../core/class/discordlink.class.php'));
 $methods = '';
-foreach (['daemonRequest', 'checkCallbackApiKey', 'maskSecrets', 'reloadQuickAction'] as $name) {
+foreach (['daemonRequest', 'checkCallbackApiKey', 'maskSecrets', 'checkDaemonHeartbeat', 'reloadQuickAction'] as $name) {
     if (!preg_match('/^\t(?:private|public) static function ' . $name . '\(.*?^\t}$/ms', $source, $match)) {
         echo "KO méthode introuvable : $name";
         exit(1);
     }
     $methods .= $match[0] . "\n";
 }
-eval('class discordlink { const SOCKET_PORT = 1; ' . $methods . '}');
+eval('class discordlink { const SOCKET_PORT = 1; public static function deamon_info() { return ["state" => "ok"]; } ' . $methods . '}');
+// Vraie discordlinkCmd::execute, requête donnée par le test
+preg_match('/^\tpublic function execute\(.*?^\t}$/ms', $source, $execute);
+eval('class discordlinkCmd {
+    public $request;
+    public function buildRequest($options) { return $this->request; }
+    public function getLogicalId() { return "sendMsg"; }
+    public function getEqLogic() { return $this; }
+    public function getName() { return "salon"; }
+    ' . $execute[0] . '}');
 config::$values = ['socketport' => $port, 'Token' => $token, 'internalAddr' => '192.168.0.10'];
 
 function check(bool $ok, string $label): void {
@@ -48,6 +57,17 @@ $request = discordlink::daemonRequest('/heartbeat');
 $request->exec(2, 1);
 check($request->getHttpCode() == 403, 'autre clé refusée');
 $apiKey = $argv[3];
+
+// Commande refusée par le démon (Discord pas encore prêt) : raison dans le log, sans message pour une commande acceptée
+$cmd = new discordlinkCmd();
+$cmd->request = ['endpoint' => '/sendMsg', 'payload' => ['channelID' => '1', 'message' => 'bonjour']];
+log::$lines = [];
+$cmd->execute();
+check(array_values(preg_grep('/^\[(warning|error)\]/', log::$lines)) === ['[warning] [salon][sendMsg] Commande refusée par le démon : Discord not ready yet'], 'commande refusée signalée');
+$cmd->request = ['endpoint' => '/heartbeat', 'payload' => [], 'method' => 'GET'];
+log::$lines = [];
+$cmd->execute();
+check(preg_grep('/^\[(warning|error)\]/', log::$lines) === [], 'commande acceptée sans avertissement');
 
 // Appel du démon : clé lue dans l'en-tête seulement, contrôlée par le Core
 $_GET = $_REQUEST = ['apikey' => $apiKey];

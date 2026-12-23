@@ -14,7 +14,7 @@ Plugin Jeedom **Discord Link** (`discordlink`) : communication bidirectionnelle 
 
 ### Communication
 
-- **PHP → Node** : HTTP vers le serveur local du démon, `http://127.0.0.1:3466` par défaut (`SOCKET_PORT`), toujours par `discordlink::daemonRequest()`, qui ajoute la clé API (en-tête `X-Api-Key`, exigée pour chaque requête) à la classe Core `com_http` :
+- **PHP → Node** : HTTP vers le serveur local du démon, `http://127.0.0.1:61116` par défaut (`SOCKET_PORT`), toujours par `discordlink::daemonRequest()`, qui ajoute la clé API (en-tête `X-Api-Key`, exigée pour chaque requête) à la classe Core `com_http` :
 
   ```php
   $requestHttp = self::daemonRequest('/endpoint');
@@ -22,7 +22,11 @@ Plugin Jeedom **Discord Link** (`discordlink`) : communication bidirectionnelle 
   ```
 
 - **Node → PHP** : POST vers `<jeedomURL>/plugins/discordlink/core/php/jeediscordlink.php?name=<event>`, via le helper `httpPost` du démon ; clé API dans l'en-tête `X-Api-Key` (jamais dans l'adresse), contrôlée par `discordlink::checkCallbackApiKey()`.
-- Arguments du démon : `node discordlink.js <jeedomURL> <token> <logLevel> <pluginKey> <activityStatus> <port> <jeedomExtURL>`.
+- Arguments du démon : `node discordlink.js <jeedomURL> <token> <logLevel> <pluginKey> <activityStatus> <port> <jeedomExtURL> <pidFile>`.
+
+### Cycle de vie du démon
+
+- Le démarrage, l'arrêt et le fichier PID suivent le modèle commun à tous les plugins (repo Documentation, `_docs/daemon-reference.md`) : port ouvert, Jeedom vérifié, fichier PID, puis connexion à Discord ; `deamon_start()` appelle toujours `deamon_stop()` ; un port pris par un autre programme est signalé (`portConflict()`), jamais libéré de force. `discordlink_install()` est aussi appelée à la réactivation du plugin : elle ne remplace jamais un réglage existant.
 
 ### Sécurité
 

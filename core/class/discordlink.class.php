@@ -23,7 +23,9 @@ class discordlink extends eqLogic {
 	/*     * ************************* Attributes ****************************** */
 
 	const DEFAULT_COLOR = '#ff0000';
-	const SOCKET_PORT = 3466;
+	const SOCKET_PORT = 61116;
+	/** Limite d'attente du démarrage du démon, en secondes */
+	private const DAEMON_START_TIMEOUT = 30;
 
 	public static function getInfo() {
 		$file = __DIR__ . '/../../plugin_info/info.json';
@@ -350,118 +352,142 @@ class discordlink extends eqLogic {
 	// Dépendances gérées nativement via packages.json (Node.js géré par Jeedom Core)
 
 
+	private static function daemonPidFile(): string {
+		return jeedom::getTmpFolder('discordlink') . '/deamon.pid'; // ne PAS modifier
+	}
+
+	/**
+	 * Numéro du démon démarré (son fichier PID est écrit une fois le démarrage réussi), 0 s'il ne tourne pas.
+	 */
+	private static function daemonPid(): int {
+		$pid = (int)@file_get_contents(self::daemonPidFile());
+		return $pid > 0 && @posix_getsid($pid) !== false ? $pid : 0;
+	}
+
+	/**
+	 * Lit l'état du démon, sans rien modifier.
+	 */
 	public static function deamon_info() {
-		$return = array(
-			'log'        => 'discordlink_node',
-			'state'      => 'nok', // basé sur pgrep : process vivant ou non
-			'responsive' => false, // basé sur heartbeat HTTP : réactif ou non
-			'launchable' => 'nok'
-		);
-
-		// Vérification 1 : le process Node.js tourne-t-il ? (pgrep, instantané)
-		$processPattern = escapeshellarg('node .*discordlink.j[s]');
-		$pid = trim(shell_exec('pgrep -f ' . $processPattern . ' 2>/dev/null'));
-		if (!empty($pid)) {
-			$return['state'] = 'ok';
-		}
-
-		// Vérification 2 : le serveur HTTP répond-il ? (heartbeat, timeout 2s)
-		try {
-			$requestHttp = self::daemonRequest('/heartbeat');
-			$response = $requestHttp->exec(2, 1);
-			if ($response !== false) {
-				$json = json_decode($response, true);
-				$return['responsive'] = is_array($json) && ($json['status'] ?? '') === 'ok';
-				if (!$return['responsive']) {
-					// Clé API du plugin changée depuis le lancement du démon, par exemple : il refuse toute requête jusqu'à son redémarrage
-					log::add('discordlink', 'warning', 'Heartbeat réponse inattendue : ' . $response);
-				}
-			}
-		} catch (Exception $e) {
-			// HTTP muet — responsive reste false
-		}
-
+		$return = array('log' => 'discordlink_node', 'state' => self::daemonPid() > 0 ? 'ok' : 'nok', 'launchable' => 'ok');
 		$token = config::byKey('Token', 'discordlink');
-		if (!empty($token) && $token !== 'null') {
-			$return['launchable'] = 'ok';
-		} else {
+		if (empty($token) || $token === 'null') {
+			$return['launchable'] = 'nok';
 			$return['launchable_message'] = 'TOKEN DISCORD ABSENT';
 		}
-
 		return $return;
 	}
 
-	public static function deamon_start($_debug = false) {
-		static::deamon_stop();
+	/**
+	 * Le démon répond à /heartbeat en 2 secondes au plus. À appeler avant d'envoyer une commande, qui attendrait plus longtemps un démon bloqué.
+	 */
+	public static function checkDaemonHeartbeat(): bool {
+		$response = self::daemonRequest('/heartbeat')->exec(2, 1);
+		$json = json_decode((string) $response, true);
+		if (is_array($json) && ($json['status'] ?? '') === 'ok') {
+			return true;
+		}
+		if ($response !== false && $response !== '') {
+			// Clé API du plugin changée depuis le lancement du démon, par exemple : il refuse toute requête jusqu'à son redémarrage
+			log::add('discordlink', 'warning', 'Heartbeat réponse inattendue : ' . $response);
+		}
+		return false;
+	}
 
-		if (static::deamon_info()['launchable'] != 'ok') {
+	public static function deamon_start() {
+		// Toujours, même si le démon est vu arrêté : un démon sans fichier PID garderait le port, et aucun autre ne pourrait démarrer
+		self::deamon_stop();
+
+		if (self::deamon_info()['launchable'] != 'ok') {
 			throw new Exception(__('Veuillez vérifier la configuration', __FILE__));
 		}
 
-		log::add('discordlink', 'info', 'Lancement du démon Discord Link');
-
-		$apiKey = jeedom::getApiKey('discordlink');
-		$cmd = sprintf(
-			'nice -n 19 node %s/discordlink.js %s %s %s %s %s %s %s',
-			escapeshellarg(realpath(dirname(__FILE__) . '/../../resources')),
-			escapeshellarg(network::getNetworkAccess('internal', 'proto:127.0.0.1:port:comp')), // argv[2] jeedomURL
-			escapeshellarg(config::byKey('Token', 'discordlink')),                              // argv[3] token
-			escapeshellarg(log::getLogLevel('discordlink')),                                    // argv[4] logLevel
-			escapeshellarg($apiKey),                                                            // argv[5] pluginKey
-			escapeshellarg(config::byKey('joueA', 'discordlink', 'Travailler main dans la main avec votre Jeedom')), // argv[6] activityStatus
-			escapeshellarg(config::byKey('socketport', 'discordlink', self::SOCKET_PORT)),      // argv[7] socketport
-			escapeshellarg(network::getNetworkAccess('external'))                               // argv[8] jeedomExtURL
-		);
-
+		$cmd = self::daemonCommand();
 		log::add('discordlink', 'debug', 'Commande du démon Discord Link : ' . self::maskSecrets($cmd));
-
-		$fullCmd = sprintf(
-			'NODE_ENV=production nohup %s >> %s 2>&1 & echo $!',
-			$cmd,
-			escapeshellarg(log::getPathToLog('discordlink_node'))
-		);
-
-		$pid = trim(shell_exec($fullCmd));
-		if (empty($pid) || !is_numeric($pid)) {
-			log::add('discordlink', 'error', 'Échec du lancement du démon (PID invalide)');
-			return false;
-		}
-
-		log::add('discordlink', 'debug', 'Démon lancé avec PID : ' . $pid);
-
-		for ($i = 0; $i < 30; $i++) {
-			$info = static::deamon_info();
-			if ($info['state'] == 'ok' && $info['responsive'] === true) {
-				message::removeAll('discordlink', 'unableStartDeamon');
-				log::add('discordlink', 'info', 'Démon Discord Link lancé');
-				static::updateObject();
-				static::syncChannels();
-				return true;
+		log::add('discordlink', 'info', 'Lancement du démon Discord Link');
+		$launched = (int)exec($cmd . ' & echo $!');
+		$deadline = microtime(true) + self::DAEMON_START_TIMEOUT;
+		while (self::daemonPid() === 0) {
+			// Démon déjà terminé : échec, ou port pris par un autre lancé au même moment, qui finit de démarrer
+			if (@posix_getsid($launched) === false) {
+				$deadline = min($deadline, microtime(true) + 5);
 			}
-			sleep(1);
+			if (microtime(true) >= $deadline) {
+				$conflict = self::portConflict();
+				log::add('discordlink', 'error', $conflict ?? __('Impossible de lancer le démon, vérifiez le log', __FILE__),
+					$conflict === null ? 'unableStartDeamon' : 'unableStartDeamon::port');
+				return false;
+			}
+			usleep(200000);
 		}
+		message::removeAll('discordlink', 'unableStartDeamon', true);
+		log::add('discordlink', 'info', 'Démon Discord Link lancé');
+		self::updateObject();
+		self::syncChannels();
+		return true;
+	}
 
-		log::add('discordlink', 'error', 'Impossible de lancer le démon Discord Link, vérifiez le port', 'unableStartDeamon');
-		return false;
+	/**
+	 * Port du démon déjà pris par un autre plugin ou un autre programme : message qui donne son nom, jamais sa ligne de commande, qui peut
+	 * contenir un secret. null si le port n'est pas en cause.
+	 */
+	private static function portConflict(): ?string {
+		$port = (int)config::byKey('socketport', 'discordlink', self::SOCKET_PORT);
+		// Même ouverture que celle du démon
+		$socket = socket_create(AF_INET, SOCK_STREAM, SOL_TCP);
+		if ($socket === false) {
+			return null;
+		}
+		socket_set_option($socket, SOL_SOCKET, SO_REUSEADDR, 1);
+		$inUse = !@socket_bind($socket, '127.0.0.1', $port) && socket_last_error($socket) === SOCKET_EADDRINUSE;
+		socket_close($socket);
+		if (!$inUse) {
+			return null;
+		}
+		// Seuls les numéros des processus sont écrits sur la sortie, le premier suffit
+		$pid = (int)exec(system::getCmdSudo() . 'fuser ' . $port . '/tcp 2>/dev/null');
+		if (preg_match('~/plugins/([\w-]+)/~', (string)@file_get_contents('/proc/' . $pid . '/cmdline'), $match) === 1) {
+			if ($match[1] === 'discordlink') {
+				return null; // démon lancé au même moment, encore en cours de démarrage
+			}
+			return sprintf(__("Le port %s est déjà utilisé par le plugin « %s » : changez le port de l'un des deux plugins", __FILE__), $port, $match[1]);
+		}
+		$program = trim((string)@file_get_contents('/proc/' . $pid . '/comm'));
+		if ($program !== '') {
+			return sprintf(__("Le port %s est déjà utilisé par le programme « %s » : changez le port de l'un des deux", __FILE__), $port, $program);
+		}
+		return sprintf(__("Le port %s est déjà utilisé par un autre programme : changez le port de l'un des deux", __FILE__), $port);
+	}
+
+	/**
+	 * Commande de lancement du démon, sa sortie écrite dans son log. Contient des secrets : jamais journalisée sans maskSecrets().
+	 */
+	private static function daemonCommand(): string {
+		$arguments = array(
+			realpath(__DIR__ . '/../../resources') . '/discordlink.js',
+			network::getNetworkAccess('internal', 'http:127.0.0.1:port:comp'), // argv[2] jeedomURL
+			config::byKey('Token', 'discordlink'),                             // argv[3] token
+			log::getLogLevel('discordlink'),                                   // argv[4] logLevel
+			jeedom::getApiKey('discordlink'),                                  // argv[5] pluginKey
+			config::byKey('joueA', 'discordlink', 'Travailler main dans la main avec votre Jeedom'), // argv[6] activityStatus
+			config::byKey('socketport', 'discordlink', self::SOCKET_PORT),     // argv[7] socketport
+			network::getNetworkAccess('external'),                             // argv[8] jeedomExtURL
+			self::daemonPidFile(),                                             // argv[9] fichier PID
+		);
+		return 'NODE_ENV=production nohup nice -n 19 node ' . implode(' ', array_map('escapeshellarg', $arguments))
+			. ' >> ' . escapeshellarg(log::getPathToLog('discordlink_node')) . ' 2>&1';
 	}
 
 	public static function deamon_stop() {
 		log::add('discordlink', 'info', 'Arrêt du démon Discord Link');
-
-		// SIGTERM : le démon se déconnecte de Discord avant de se terminer (max 3s)
-		// On précise "node" et on utilise l'astuce [s] pour que pgrep et pkill ne trouvent pas leur propre commande
-		$processPattern = escapeshellarg('node .*discordlink.j[s]');
-		exec('pkill -f ' . $processPattern . ' 2>&1');
-		for ($i = 0; $i < 30; $i++) {
-			if ((int)trim(shell_exec('pgrep -f ' . $processPattern . ' 2>/dev/null | wc -l')) == 0) {
-				log::add('discordlink', 'info', 'Démon arrêté avec succès');
-				return;
+		$pid = self::daemonPid();
+		if ($pid > 0) {
+			system::kill($pid, false); // SIGTERM seul, sans SIGKILL immédiat : le démon se déconnecte de Discord avant de se terminer
+			for ($i = 0; $i < 30 && @posix_getsid($pid) !== false; $i++) {
+				usleep(100000); // Attend max 3s que le processus meure
 			}
-			usleep(100000); // Pause de 0.1s
 		}
-
-		log::add('discordlink', 'warning', 'Le Démon résiste au SIGTERM, envoi de SIGKILL');
-		exec('pkill -9 -f ' . $processPattern . ' 2>&1');
+		@unlink(self::daemonPidFile());
+		system::kill('discordlink.js'); // Démon bloqué, en cours de démarrage ou sans fichier PID
 	}
 
 	public function preInsert() {
@@ -874,7 +900,7 @@ class discordlinkCmd extends cmd {
 			return true;
 		}
 
-		if ($daemonInfo['responsive'] === false) {
+		if (!discordlink::checkDaemonHeartbeat()) {
 			// Process vivant mais HTTP muet — inutile d'attendre 12s de timeout, on fail fast
 			log::add('discordlink', 'warning', '[' . $eqName . '][' . $logId . '] Le démon est actif mais ne répond pas — le système est peut-être sous charge. Commande ignorée.');
 			return true;
@@ -898,6 +924,13 @@ class discordlinkCmd extends cmd {
 			// Heartbeat était OK au moment du pre-check mais la commande a échoué — état instable
 			log::add('discordlink', 'error', '[' . $eqName . '][' . $logId . '] Le démon a répondu au heartbeat mais pas à la commande — état instable. Vérifiez les logs du démon.');
 			return true;
+		}
+		$httpCode = $request_http->getHttpCode();
+		if ($httpCode != 200) {
+			// Raison donnée par le démon : salon introuvable, Discord pas encore prêt…
+			$response = json_decode($result, true);
+			$reason = (is_array($response) && is_string($response['error'] ?? null)) ? $response['error'] : 'HTTP ' . $httpCode;
+			log::add('discordlink', 'warning', '[' . $eqName . '][' . $logId . '] Commande refusée par le démon : ' . discordlink::maskSecrets($reason));
 		}
 		return true;
 	}

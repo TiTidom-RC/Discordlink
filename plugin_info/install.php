@@ -35,7 +35,10 @@ function discordlink_install() {
     $version = $info['pluginVersion'];
     config::save('pluginVersion', $version, 'discordlink');
     discordlink_restrictApiToLocalhost();
-    config::save('socketport', discordlink::SOCKET_PORT, 'discordlink');
+    // Aussi appelée à la réactivation du plugin : un port déjà enregistré est gardé
+    if (config::byKey('socketport', 'discordlink', '') === '') {
+        config::save('socketport', discordlink::SOCKET_PORT, 'discordlink');
+    }
     config::save('stripHtml', '1', 'discordlink');
 
     message::add('discordlink', 'Merci d\'avoir installé le plugin DiscordLink version ' . $version);

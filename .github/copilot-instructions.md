@@ -14,9 +14,9 @@ This is a hybrid **PHP/Node.js** application. Understanding the split is crucial
 
 2.  **Daemon (Node.js)**
     *   **Entry Point**: `resources/discordlink.js`. Long-running process using `discord.js` v14.
-    *   **API**: Exposes a local HTTP server (default port `3466`, `127.0.0.1` only) to receive commands from PHP. Every request needs the plugin API key (`X-Api-Key` header), otherwise 403.
+    *   **API**: Exposes a local HTTP server (default port `61116`, `127.0.0.1` only) to receive commands from PHP. Every request needs the plugin API key (`X-Api-Key` header), otherwise 403.
     *   **Communication**:
-        *   **PHP -> Node**: `discordlink.class.php` makes HTTP requests to `http://127.0.0.1:3466`.
+        *   **PHP -> Node**: `discordlink.class.php` makes HTTP requests to `http://127.0.0.1:61116`.
         *   **Node -> PHP**: Daemon sends POST requests to `core/php/jeediscordlink.php?name=event`, with the API key in the `X-Api-Key` header (checked by `discordlink::checkCallbackApiKey()`).
 
 ## 📂 Key Directories & Files
@@ -59,6 +59,10 @@ This is a hybrid **PHP/Node.js** application. Understanding the split is crucial
     ```javascript
     const url = `${jeedomURL}/plugins/discordlink/core/php/jeediscordlink.php?name=${name}`; // API key in the X-Api-Key header, never in the URL
     ```
+
+## 🔁 Daemon lifecycle
+
+*   Common model of all the plugins (Documentation repository, `_docs/daemon-reference.md`): port opened, Jeedom checked, PID file, then connection to Discord. `deamon_start()` always calls `deamon_stop()`. A port used by another program is reported (`portConflict()`), never freed by force. `discordlink_install()` also runs when the plugin is re-enabled: it never replaces an existing setting.
 
 ## 🔒 Security
 
