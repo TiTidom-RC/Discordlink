@@ -51,13 +51,17 @@ const waitFor = async (condition, timeout = 10000) => {
 /** Faux Jeedom : clé API acceptée dans l'en-tête seulement, autre appel refusé comme par jeediscordlink.php */
 const startJeedom = async () => {
   const received = [];
+  const bodies = [];
   const server = http.createServer((request, response) => {
     received.push({ url: request.url, key: request.headers["x-api-key"] });
+    let body = "";
+    request.on("data", (data) => { body += data; });
+    request.on("end", () => { if (body) bodies.push(JSON.parse(body)); });
     response.statusCode = request.headers["x-api-key"] === API_KEY ? 200 : 403;
     response.end("OK");
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  return { received, url: `http://127.0.0.1:${server.address().port}`, close: () => { server.closeAllConnections(); server.close(); } };
+  return { received, bodies, url: `http://127.0.0.1:${server.address().port}`, close: () => { server.closeAllConnections(); server.close(); } };
 };
 
 describe("démon", () => {
@@ -134,6 +138,20 @@ describe("démon", () => {
     assert.ok(await waitFor(() => jeedom.received.length >= 2), "aucun message envoyé");
     const page = "/plugins/discordlink/core/php/jeediscordlink.php";
     assert.deepStrictEqual(jeedom.received, [{ url: `${page}?test=1`, key: API_KEY }, { url: `${page}?name=createJeedomMessage`, key: API_KEY }]);
+  });
+
+  it("transmet les messages des utilisateurs et des webhooks, pas ceux des bots", async () => {
+    const message = (author, content, webhookId = null) => ({ author, content, webhookId, channel: { id: "1" } });
+    const messages = [
+      message({ id: "1000", bot: true }, "", "1000"), // réponse d'attente du bot à une commande /jeedom : Discord la marque comme un webhook
+      message({ id: "1000", bot: true }, "message envoyé par Jeedom"),
+      message({ id: "2000", bot: true }, "autre bot"),
+      message({ id: "3000", bot: true }, "webhook", "3000"),
+      message({ id: "4000", bot: false }, "Bonjour Jeedom"),
+    ];
+    const daemon = await startReady({ env: { MESSAGES: JSON.stringify(messages) } });
+    assert.ok(await waitFor(() => jeedom.bodies.some((body) => body.message === "Bonjour Jeedom")), daemon.log);
+    assert.deepStrictEqual(jeedom.bodies.map((body) => body.message).sort(), ["Bonjour Jeedom", "webhook"]);
   });
 
   it("n'écrit ni la clé API ni le token dans son log", async () => {

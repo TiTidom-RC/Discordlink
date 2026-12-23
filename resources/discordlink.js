@@ -1183,7 +1183,8 @@ const handleSlashCommand = async ({ channelId, userId, execType, request, userna
 const attachDiscordEvents = () => {
   // Discord.js v14: 'message' → 'messageCreate'
   client.on("messageCreate", (receivedMessage) => {
-    // if (receivedMessage.author === client.user) return;
+    // Notre propre bot, y compris ses réponses aux commandes /jeedom et /clean, que Discord marque comme des webhooks
+    if (receivedMessage.author?.id === client.user?.id) return;
     if (receivedMessage.author?.bot && !receivedMessage.webhookId) {
       // config.logger('⛔ message bot NON autorisé webhookID → ignoré', "DEBUG");
       return;
