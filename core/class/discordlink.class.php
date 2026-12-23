@@ -803,7 +803,9 @@ class discordlink extends eqLogic {
 
 	public static function createQuickActionFile() {
 		$path = dirname(__FILE__) . '/../../data/quickaction.json';
-		file_put_contents($path, '[]');
+		if (!file_exists($path)) {
+			file_put_contents($path, '[]');
+		}
 	}
 
 

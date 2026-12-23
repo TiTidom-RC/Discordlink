@@ -30,29 +30,126 @@ function discordlink_restrictApiToLocalhost() {
     }
 }
 
+/**
+ * Ménage dans les répertoires du plugin : fichiers d'anciennes versions, que la mise à jour du Core ne supprime pas.
+ * Bibliothèques du démon supprimées si package.json a changé : Jeedom les réinstalle selon package-lock.json, alors qu'il garderait des versions
+ * plus anciennes, mais acceptées par package.json.
+ *
+ * Appelée par le Core après chaque installation ou mise à jour du plugin, même désactivé, avant discordlink_install ou
+ * discordlink_update. N'utilise pas la classe discordlink : le Core ne la charge pas quand le plugin est désactivé.
+ */
+function discordlink_post_plugin_install(): void {
+    $pluginDir = dirname(__DIR__);
+    try {
+        // Nettoyage conditionnel de node_modules : uniquement si package.json a changé depuis la dernière installation
+        $packageJsonPath = $pluginDir . '/resources/package.json';
+        if (file_exists($packageJsonPath)) {
+            $nodeModulesPath = $pluginDir . '/resources/node_modules';
+            $currentHash = md5_file($packageJsonPath);
+            if ($currentHash === false) {
+                log::add('discordlink', 'warning', '[CLEANUP_KO] Impossible de lire package.json (droits ?) — vérification du hash ignorée');
+            } elseif (file_exists($nodeModulesPath)) {
+                $storedHash = config::byKey('packageJsonHash', 'discordlink', '');
+                if ($currentHash !== $storedHash) {
+                    $output = array();
+                    $returnVar = 0;
+                    exec('rm -rf ' . escapeshellarg($nodeModulesPath) . ' 2>&1', $output, $returnVar);
+                    if ($returnVar === 0) {
+                        config::save('packageJsonHash', $currentHash, 'discordlink');
+                        log::add('discordlink', 'info', '[CLEANUP_OK] node_modules supprimé (package.json modifié) — npm install propre au prochain passage');
+                    } else {
+                        log::add('discordlink', 'warning', '[CLEANUP_KO] Echec suppression node_modules : ' . implode(' ', $output));
+                    }
+                } else {
+                    log::add('discordlink', 'debug', '[CLEANUP] Dépendances npm à jour');
+                }
+            } else {
+                // node_modules absent — npm va installer depuis zéro, on aligne le hash maintenant
+                config::save('packageJsonHash', $currentHash, 'discordlink');
+                log::add('discordlink', 'debug', '[CLEANUP] node_modules absent — hash mis à jour, npm installera les dépendances');
+            }
+        }
+    } catch (Exception $e) {
+        log::add('discordlink', 'warning', '[CLEANUP_KO] Erreur lors du nettoyage : ' . $e->getMessage());
+    }
+
+    try {
+        $pathsToRemove = array(
+            // Accepte fichiers ET répertoires (rm -rf) — ajouter ici les chemins à supprimer à chaque mise à jour
+            $pluginDir . '/core/class/discordlinkCovid.class.php',
+            $pluginDir . '/core/class/discordMsg.class.php',
+            $pluginDir . '/core/php/discordlink.inc.php',
+            $pluginDir . '/core/template/mobile/cmd.action.other.templeteTemplate.html',
+            $pluginDir . '/core/template/scenario/cmd.covidSend.html',
+            $pluginDir . '/desktop/js/configuration.js',
+            $pluginDir . '/desktop/js/discordlinkuser.js',
+            $pluginDir . '/desktop/php/discordlinkuser.php',
+            $pluginDir . '/plugin_info/_icon.png',
+            $pluginDir . '/resources/post_install.sh',
+            $pluginDir . '/resources/pre_install.sh',
+            $pluginDir . '/resources/install.sh',
+            $pluginDir . '/resources/install_nodejs.sh',
+            $pluginDir . '/resources/yarn.lock',
+            $pluginDir . '/resources/dependance.lib',
+            $pluginDir . '/resources/i18n',
+            $pluginDir . '/resources/quickreply.json',
+            $pluginDir . '/data/quickreply.json',
+            $pluginDir . '/core/php/.htaccess',
+            // Fichiers de développement livrés par d'anciennes versions (exclus de l'archive)
+            $pluginDir . '/.github',
+            $pluginDir . '/.vscode',
+            $pluginDir . '/tests',
+            $pluginDir . '/.gitattributes',
+            $pluginDir . '/.gitignore',
+            $pluginDir . '/CLAUDE.md',
+            $pluginDir . '/phpstan.neon.dist',
+        );
+        $cleanupRemoved = 0;
+        $cleanupErrors = 0;
+        foreach ($pathsToRemove as $path) {
+            if (file_exists($path)) {
+                $output = array();
+                $returnVar = 0;
+                exec('rm -rf ' . escapeshellarg($path) . ' 2>&1', $output, $returnVar);
+                if ($returnVar !== 0) {
+                    $cleanupErrors++;
+                    log::add('discordlink', 'warning', '[CLEANUP_KO] Echec suppression "' . $path . '" (Code: ' . $returnVar . ') : ' . implode(' ', $output));
+                } else {
+                    $cleanupRemoved++;
+                    log::add('discordlink', 'info', '[CLEANUP_OK] Chemin supprimé : ' . $path);
+                }
+            }
+        }
+        $cleanupSummary = count($pathsToRemove) . ' chemin(s) vérifié(s), ' . $cleanupRemoved . ' supprimé(s)';
+        if ($cleanupErrors > 0) {
+            $cleanupSummary .= ', ' . $cleanupErrors . ' erreur(s)';
+        }
+        log::add('discordlink', 'debug', '[CLEANUP] ' . $cleanupSummary);
+    } catch (Exception $e) {
+        log::add('discordlink', 'warning', '[CLEANUP_KO] Erreur lors du nettoyage : ' . $e->getMessage());
+    }
+}
+
 function discordlink_install() {
     $info = discordlink::getInfo();
     $version = $info['pluginVersion'];
     config::save('pluginVersion', $version, 'discordlink');
     discordlink_restrictApiToLocalhost();
-    // Aussi appelée à la réactivation du plugin : un port déjà enregistré est gardé
+    // Aussi appelée à la réactivation du plugin : réglages et actions rapides de l'utilisateur gardés
     if (config::byKey('socketport', 'discordlink', '') === '') {
         config::save('socketport', discordlink::SOCKET_PORT, 'discordlink');
     }
-    config::save('stripHtml', '1', 'discordlink');
+    if (config::byKey('stripHtml', 'discordlink', '') === '') {
+        config::save('stripHtml', '1', 'discordlink');
+    }
 
-    message::add('discordlink', 'Merci d\'avoir installé le plugin DiscordLink version ' . $version);
+    message::removeAll('discordlink', 'install');
+    message::add('discordlink', sprintf(__('Activation du plugin Discord Link (version %s)', __FILE__), $version), '', 'install');
 
     discordlink::createCmd();
     discordlink::setEmoji();
     discordlink::updateObject();
     discordlink::createQuickActionFile();
-
-    $packageJsonPath = dirname(__DIR__) . '/resources/package.json';
-    if (file_exists($packageJsonPath)) {
-        config::save('packageJsonHash', md5_file($packageJsonPath), 'discordlink');
-        log::add('discordlink', 'info', '[INSTALL] Hash package.json stocké pour suivi des dépendances npm');
-    }
 }
 
 function discordlink_update() {
@@ -87,88 +184,9 @@ function discordlink_update() {
         config::remove('emojy', 'discordlink');
     }
 
-    // 2. Nettoyage Système de Fichiers et vérification du fichier quickaction.json
+    // 2. Vérification du fichier quickaction.json
     // ------------------------------------------------------------------------------
-    log::add('discordlink', 'info', 'Nettoyage des anciens fichiers et vérification du fichier quickaction.json...');
-    $pluginDir = dirname(__DIR__);
-    try {
-        // Nettoyage conditionnel de node_modules : uniquement si package.json a changé depuis la dernière installation
-        $packageJsonPath = $pluginDir . '/resources/package.json';
-        if (file_exists($packageJsonPath)) {
-            $nodeModulesPath = $pluginDir . '/resources/node_modules';
-            $currentHash = md5_file($packageJsonPath);
-            if ($currentHash === false) {
-                log::add('discordlink', 'warning', '[CLEANUP_KO] Impossible de lire package.json (droits ?) — vérification du hash ignorée');
-            } elseif (file_exists($nodeModulesPath)) {
-                $storedHash = config::byKey('packageJsonHash', 'discordlink', '');
-                if ($currentHash !== $storedHash) {
-                    $output = array();
-                    $returnVar = 0;
-                    exec('rm -rf ' . escapeshellarg($nodeModulesPath) . ' 2>&1', $output, $returnVar);
-                    if ($returnVar === 0) {
-                        config::save('packageJsonHash', $currentHash, 'discordlink');
-                        log::add('discordlink', 'info', '[CLEANUP_OK] node_modules supprimé (package.json modifié) — npm install propre au prochain passage');
-                    } else {
-                        log::add('discordlink', 'warning', '[CLEANUP_KO] Echec suppression node_modules : ' . implode(' ', $output));
-                    }
-                } else {
-                    log::add('discordlink', 'debug', '[CLEANUP] Dépendances npm à jour');
-                }
-            } else {
-                // node_modules absent — npm va installer depuis zéro, on aligne le hash maintenant
-                config::save('packageJsonHash', $currentHash, 'discordlink');
-                log::add('discordlink', 'debug', '[CLEANUP] node_modules absent — hash mis à jour, npm installera les dépendances');
-            }
-        }
-
-        $pathsToRemove = array(
-            // Accepte fichiers ET répertoires (rm -rf) — ajouter ici les chemins à supprimer à chaque mise à jour
-            $pluginDir . '/core/class/discordlinkCovid.class.php',
-            $pluginDir . '/core/class/discordMsg.class.php',
-            $pluginDir . '/core/php/discordlink.inc.php',
-            $pluginDir . '/core/template/mobile/cmd.action.other.templeteTemplate.html',
-            $pluginDir . '/core/template/scenario/cmd.covidSend.html',
-            $pluginDir . '/desktop/js/configuration.js',
-            $pluginDir . '/desktop/js/discordlinkuser.js',
-            $pluginDir . '/desktop/php/discordlinkuser.php',
-            $pluginDir . '/plugin_info/_icon.png',
-            $pluginDir . '/resources/post_install.sh',
-            $pluginDir . '/resources/pre_install.sh',
-            $pluginDir . '/resources/install.sh',
-            $pluginDir . '/resources/install_nodejs.sh',
-            $pluginDir . '/resources/yarn.lock',
-            $pluginDir . '/resources/dependance.lib',
-            $pluginDir . '/resources/i18n',
-            $pluginDir . '/resources/quickreply.json',
-            $pluginDir . '/data/quickreply.json',
-            $pluginDir . '/core/php/.htaccess',
-        );
-        $cleanupRemoved = 0;
-        $cleanupErrors = 0;
-        foreach ($pathsToRemove as $path) {
-            if (file_exists($path)) {
-                $output = array();
-                $returnVar = 0;
-                exec('rm -rf ' . escapeshellarg($path) . ' 2>&1', $output, $returnVar);
-                if ($returnVar !== 0) {
-                    $cleanupErrors++;
-                    log::add('discordlink', 'warning', '[CLEANUP_KO] Echec suppression "' . $path . '" (Code: ' . $returnVar . ') : ' . implode(' ', $output));
-                } else {
-                    $cleanupRemoved++;
-                    log::add('discordlink', 'info', '[CLEANUP_OK] Chemin supprimé : ' . $path);
-                }
-            }
-        }
-        $cleanupSummary = count($pathsToRemove) . ' chemin(s) vérifié(s), ' . $cleanupRemoved . ' supprimé(s)';
-        if ($cleanupErrors > 0) {
-            $cleanupSummary .= ', ' . $cleanupErrors . ' erreur(s)';
-        }
-        log::add('discordlink', 'debug', '[CLEANUP] ' . $cleanupSummary);
-    } catch (Exception $e) {
-        log::add('discordlink', 'warning', '[CLEANUP_KO] Erreur lors du nettoyage : ' . $e->getMessage());
-    }
-
-    $quickActionPath = $pluginDir . '/data/quickaction.json';
+    $quickActionPath = dirname(__DIR__) . '/data/quickaction.json';
     if (!file_exists($quickActionPath)) {
         log::add('discordlink', 'info', '  - Création du fichier quickaction.json par défaut');
         discordlink::createQuickActionFile();
@@ -358,7 +376,8 @@ function discordlink_update() {
     }
 
     if (config::byKey('disableUpdateMessage', 'discordlink', 0) == 0) {
-        message::add('discordlink', 'Le plugin DiscordLink a été mis à jour en version ' . $version);
+        message::removeAll('discordlink', 'update');
+        message::add('discordlink', sprintf(__('Mise à jour du plugin Discord Link (version %s)', __FILE__), $version), '', 'update');
     }
 
     log::add('discordlink', 'info', 'Mise à jour terminée avec succès.');

@@ -240,6 +240,18 @@ describe("partie PHP", { concurrency: 4 }, () => {
     assert.strictEqual(await run("check_default_port.php", []), "OK");
   });
 
+  it("garde les réglages et les actions rapides de l'utilisateur à la réactivation du plugin", async () => {
+    assert.strictEqual(await run("check_reactivation.php", []), "OK");
+  });
+
+  it("messages d'activation et de mise à jour, sans effacer les autres messages du plugin", async () => {
+    assert.strictEqual(await run("check_install_messages.php", []), "OK");
+  });
+
+  it("supprime à la mise à jour les fichiers de développement laissés par les anciennes versions", async () => {
+    assert.strictEqual(await run("check_install_cleanup.php", []), "OK");
+  });
+
   // Vrais deamon_info, deamon_start et deamon_stop : un processus PHP par cas
   for (const scenario of ["startStop", "forgotten", "double:0", "double:100", "double:300", "portUsed", "pluginOnPort", "outgoing", "refusedKey"]) {
     it(`démarrage et arrêt : ${scenario}`, { skip: missing }, async () => {

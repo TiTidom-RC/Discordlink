@@ -34,7 +34,9 @@ if (!isConnect()) {
             </div>
         </div>
         <div class="form-group">
-            <label class="col-lg-3 control-label">{{Ne pas afficher le message de mise à jour}}</label>
+            <label class="col-lg-3 control-label">{{Désactiver les messages de MàJ}}
+                <sup><i class="fas fa-question-circle tooltips" title="{{Cocher cette case désactivera les messages de mise à jour du plugin dans le centre de message}}"></i></sup>
+            </label>
             <div class="col-lg-1">
                 <input type="checkbox" class="configKey" data-l1key="disableUpdateMessage" />
             </div>
