@@ -1490,7 +1490,12 @@ const loadKnownChannels = async () => {
  */
 const checkJeedom = async () => {
   try {
-    const res = await fetch(`${callbackUrl}?test=1`, { headers: { "X-Api-Key": pluginKey }, signal: AbortSignal.timeout(10000) });
+    const res = await fetch(callbackUrl, {
+      method: "POST",
+      body: JSON.stringify({ test: 1 }),
+      headers: { "Content-Type": "application/json", "X-Api-Key": pluginKey },
+      signal: AbortSignal.timeout(10000),
+    });
     if (res.ok) return true;
     config.logger(`Jeedom refuse le démon (HTTP ${res.status}) : vérifiez l'accès à l'API du plugin`, "ERROR");
   } catch (error) {

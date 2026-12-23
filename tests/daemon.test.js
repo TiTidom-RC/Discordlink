@@ -48,16 +48,20 @@ const waitFor = async (condition, timeout = 10000) => {
   return false;
 };
 
-/** Faux Jeedom : clé API acceptée dans l'en-tête seulement, autre appel refusé comme par jeediscordlink.php */
+/** Faux Jeedom : clé API acceptée dans l'en-tête et en POST seulement, autre appel refusé comme par jeediscordlink.php ; adresse « /moved » redirigée */
 const startJeedom = async () => {
   const received = [];
   const bodies = [];
   const server = http.createServer((request, response) => {
-    received.push({ url: request.url, key: request.headers["x-api-key"] });
+    if (request.url.startsWith("/moved")) {
+      response.writeHead(301, { Location: request.url.slice("/moved".length) }).end();
+      return;
+    }
+    received.push({ method: request.method, url: request.url, key: request.headers["x-api-key"] });
     let body = "";
     request.on("data", (data) => { body += data; });
-    request.on("end", () => { if (body) bodies.push(JSON.parse(body)); });
-    response.statusCode = request.headers["x-api-key"] === API_KEY ? 200 : 403;
+    request.on("end", () => { if (body && !JSON.parse(body).test) bodies.push(JSON.parse(body)); });
+    response.statusCode = request.headers["x-api-key"] !== API_KEY ? 403 : request.method === "POST" ? 200 : 405;
     response.end("OK");
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -137,7 +141,7 @@ describe("démon", () => {
     await startReady({ env: { REFUSED_LOGINS: "1" } });
     assert.ok(await waitFor(() => jeedom.received.length >= 2), "aucun message envoyé");
     const page = "/plugins/discordlink/core/php/jeediscordlink.php";
-    assert.deepStrictEqual(jeedom.received, [{ url: `${page}?test=1`, key: API_KEY }, { url: `${page}?name=createJeedomMessage`, key: API_KEY }]);
+    assert.deepStrictEqual(jeedom.received, [{ method: "POST", url: page, key: API_KEY }, { method: "POST", url: `${page}?name=createJeedomMessage`, key: API_KEY }]);
   });
 
   it("transmet les messages des utilisateurs et des webhooks, pas ceux des bots", async () => {
@@ -165,6 +169,12 @@ describe("démon", () => {
     const daemon = await startReady();
     daemon.process.kill("SIGTERM");
     assert.strictEqual(await daemon.exit(), 0, daemon.log);
+    assert.deepStrictEqual(fs.readdirSync(folder), []);
+  });
+
+  it("ne démarre pas si Jeedom redirige ses messages, qui perdraient leur contenu", async () => {
+    const daemon = start({ url: `${jeedom.url}/moved` });
+    assert.strictEqual(await daemon.exit(), 1, daemon.log);
     assert.deepStrictEqual(fs.readdirSync(folder), []);
   });
 
