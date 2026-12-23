@@ -21,7 +21,7 @@ Plugin Jeedom **Discord Link** (`discordlink`) : communication bidirectionnelle 
   $response = $requestHttp->exec($timeout);
   ```
 
-- **Node → PHP** : POST vers `<jeedomURL>/plugins/discordlink/core/php/jeediscordlink.php?name=<event>`, via le helper `httpPost` du démon ; clé API dans l'en-tête `X-Api-Key` (jamais dans l'adresse, écrite dans le journal d'Apache), contrôlée par `discordlink::checkCallbackApiKey()`.
+- **Node → PHP** : POST vers `<jeedomURL>/plugins/discordlink/core/php/jeediscordlink.php?name=<event>`, via le helper `httpPost` du démon ; clé API dans l'en-tête `X-Api-Key` (jamais dans l'adresse), contrôlée par `discordlink::checkCallbackApiKey()`.
 - Arguments du démon : `node discordlink.js <jeedomURL> <token> <logLevel> <pluginKey> <activityStatus> <port> <jeedomExtURL>`.
 
 ### Sécurité
