@@ -340,7 +340,8 @@ app.get("/getchannels", async (req, res) => {
 
     // Vérifier si le client Discord est prêt
     if (!discordReady) {
-      config.logger("GetChannels demandé mais Discord pas encore prêt", "WARNING");
+      // Cas normal au démarrage : Jeedom réessaie, et signale lui-même une erreur si la liste n'arrive jamais
+      config.logger("GetChannels demandé mais Discord pas encore prêt", "DEBUG");
       return res.status(503).json({ error: "Discord not ready yet" });
     }
 
