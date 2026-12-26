@@ -6,10 +6,11 @@
         "Impossible d\\'enregistrer le fichier quickaction.json": "No se puede guardar el archivo quickaction.json"
     },
     "plugins\/discordlink\/core\/class\/discordlink.class.php": {
+        "Impossible de lancer le démon, vérifiez le log": "No se puede iniciar el demonio; comprueba el registro",
+        "Le port %s est déjà utilisé par le plugin « %s » : changez le port de l'un des deux plugins": "El puerto %s ya está siendo utilizado por el complemento «%s»: cambia el puerto de uno de los dos complementos",
+        "Le port %s est déjà utilisé par le programme « %s » : changez le port de l'un des deux": "El puerto %s ya está siendo utilizado por el programa «%s»: cambia el puerto de uno de los dos",
+        "Le port %s est déjà utilisé par un autre programme : changez le port de l'un des deux": "El puerto %s ya está siendo utilizado por otro programa: cambia el puerto de uno de los dos",
         "Veuillez vérifier la configuration": "Compruebe la configuración."
-    },
-    "plugins\/discordlink\/core\/php\/jeediscordlink.php": {
-        "Vous n\\'êtes pas autorisé à effectuer cette action": "No está autorizado para realizar esta acción."
     },
     "plugins\/discordlink\/core\/template\/dashboard\/cmd.action.message.embed.html": {
         "Couleur (Hexa)": "Color (Hexa)",
@@ -164,11 +165,12 @@
         "Visible": "Visible"
     },
     "plugins\/discordlink\/plugin_info\/configuration.php": {
+        "Cocher cette case désactivera les messages de mise à jour du plugin dans le centre de message": "Si marcas esta casilla, se desactivarán los mensajes de actualización del complemento en el centro de mensajes",
         "Discord": "Discord",
         "Démon": "Demonio",
+        "Désactiver les messages de MàJ": "Desactivar los mensajes de actualización",
         "Joue à : ": "Juega en: ",
         "Le démon devra être redémarré après la modification de ce paramètre": "El demonio deberá reiniciarse tras modificar este parámetro.",
-        "Ne pas afficher le message de mise à jour": "No mostrar el mensaje de actualización",
         "Nettoyer le HTML dans les messages": "Limpiar el HTML de los mensajes",
         "Plugin": "Complemento",
         "Port Socket Interne": "Puerto interno Socket",
@@ -177,6 +179,10 @@
         "Travailler main dans la main avec votre Jeedom": "Trabajar codo con codo con tu Jeedom",
         "Version Plugin": "Versión Plugin",
         "Version du Plugin (A indiquer sur Community)": "Versión del complemento (indicar en Community)",
-        "[ATTENTION] Ne changez ce paramètre qu'en cas de nécessité. (Défaut = 3466)": "[ATENCIÓN] Cambie este parámetro solo si es necesario. (Valor predeterminado = 3466)"
+        "[ATTENTION] Ne changez ce paramètre qu'en cas de nécessité. (Défaut = 61116)": "[ATENCIÓN] Cambia este parámetro solo si es necesario. (Valor por defecto = 61116)"
+    },
+    "plugins\/discordlink\/plugin_info\/install.php": {
+        "Activation du plugin Discord Link (version %s)": "Activación del complemento Discord Link (versión %s)",
+        "Mise à jour du plugin Discord Link (version %s)": "Actualización del complemento Discord Link (versión %s)"
     }
 }
