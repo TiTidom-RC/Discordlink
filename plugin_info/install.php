@@ -18,61 +18,27 @@
 
 require_once dirname(__FILE__) . '/../../../core/php/core.inc.php';
 
-function discordlink_install() {
-    $info = discordlink::getInfo();
-    $version = $info['pluginVersion'];
-    config::save('pluginVersion', $version, 'discordlink');
-    config::save('socketport', discordlink::SOCKET_PORT, 'discordlink');
-    config::save('stripHtml', '1', 'discordlink');
-
-    message::add('discordlink', 'Merci d\'avoir installé le plugin DiscordLink version ' . $version);
-
-    discordlink::createCmd();
-    discordlink::setEmoji();
-    discordlink::updateObject();
-    discordlink::createQuickActionFile();
-
-    $packageJsonPath = dirname(__DIR__) . '/resources/package.json';
-    if (file_exists($packageJsonPath)) {
-        config::save('packageJsonHash', md5_file($packageJsonPath), 'discordlink');
-        log::add('discordlink', 'info', '[INSTALL] Hash package.json stocké pour suivi des dépendances npm');
+/**
+ * Accès à l'API du plugin limité au serveur local (mode de l'API dans la configuration de Jeedom) : seul le démon
+ * l'utilise, par 127.0.0.1. Réappliqué à chaque mise à jour, journalisé quand il change.
+ */
+function discordlink_restrictApiToLocalhost() {
+    $apiMode = config::byKey('api::discordlink::mode');
+    if ($apiMode != 'localhost') {
+        config::save('api::discordlink::mode', 'localhost');
+        log::add('discordlink', 'info', '[API] Accès à l\'API du plugin limité au serveur local (était : ' . ($apiMode == '' ? 'enable' : $apiMode) . ')');
     }
 }
 
-function discordlink_update() {
-    $info = discordlink::getInfo();
-    $version = $info['pluginVersion'];
-    log::add('discordlink', 'info', '---------------------------------------------------------------------');
-    log::add('discordlink', 'info', 'Début de la mise à jour du plugin DiscordLink vers la version ' . $version);
-
-    config::save('pluginVersion', $version, 'discordlink');
-
-    // 1. Initialisation et Migration Configuration Globale
-    // ---------------------------------------------------
-    if (config::byKey('socketport', 'discordlink', '') === '') {
-        config::save('socketport', discordlink::SOCKET_PORT, 'discordlink');
-        log::add('discordlink', 'info', '  - Initialisation du port du démon : ' . discordlink::SOCKET_PORT);
-    }
-
-    if (config::byKey('stripHtml', 'discordlink', '') === '') {
-        config::save('stripHtml', '1', 'discordlink');
-        log::add('discordlink', 'info', '  - Initialisation : nettoyage HTML des messages activé par défaut');
-    }
-
-    // Migration de la clé de configuration globale emojy → emoji
-    $oldEmojiConfig = config::byKey('emojy', 'discordlink', null);
-    if ($oldEmojiConfig !== null) {
-        // On ne migre que si la nouvelle clé n'existe pas déjà pour éviter d'écraser des modifications récentes
-        if (config::byKey('emoji', 'discordlink', null) === null) {
-            config::save('emoji', $oldEmojiConfig, 'discordlink');
-            log::add('discordlink', 'info', '  - Configuration globale : emojy → emoji');
-        }
-        config::remove('emojy', 'discordlink');
-    }
-
-    // 2. Nettoyage Système de Fichiers et vérification du fichier quickaction.json
-    // ------------------------------------------------------------------------------
-    log::add('discordlink', 'info', 'Nettoyage des anciens fichiers et vérification du fichier quickaction.json...');
+/**
+ * Ménage dans les répertoires du plugin : fichiers d'anciennes versions, que la mise à jour du Core ne supprime pas.
+ * Bibliothèques du démon supprimées si package.json a changé : Jeedom les réinstalle selon package-lock.json, alors qu'il garderait des versions
+ * plus anciennes, mais acceptées par package.json.
+ *
+ * Appelée par le Core après chaque installation ou mise à jour du plugin, même désactivé, avant discordlink_install ou
+ * discordlink_update. N'utilise pas la classe discordlink : le Core ne la charge pas quand le plugin est désactivé.
+ */
+function discordlink_post_plugin_install(): void {
     $pluginDir = dirname(__DIR__);
     try {
         // Nettoyage conditionnel de node_modules : uniquement si package.json a changé depuis la dernière installation
@@ -103,7 +69,11 @@ function discordlink_update() {
                 log::add('discordlink', 'debug', '[CLEANUP] node_modules absent — hash mis à jour, npm installera les dépendances');
             }
         }
+    } catch (Exception $e) {
+        log::add('discordlink', 'warning', '[CLEANUP_KO] Erreur lors du nettoyage : ' . $e->getMessage());
+    }
 
+    try {
         $pathsToRemove = array(
             // Accepte fichiers ET répertoires (rm -rf) — ajouter ici les chemins à supprimer à chaque mise à jour
             $pluginDir . '/core/class/discordlinkCovid.class.php',
@@ -125,6 +95,14 @@ function discordlink_update() {
             $pluginDir . '/resources/quickreply.json',
             $pluginDir . '/data/quickreply.json',
             $pluginDir . '/core/php/.htaccess',
+            // Fichiers de développement livrés par d'anciennes versions (exclus de l'archive)
+            $pluginDir . '/.github',
+            $pluginDir . '/.vscode',
+            $pluginDir . '/tests',
+            $pluginDir . '/.gitattributes',
+            $pluginDir . '/.gitignore',
+            $pluginDir . '/CLAUDE.md',
+            $pluginDir . '/phpstan.neon.dist',
         );
         $cleanupRemoved = 0;
         $cleanupErrors = 0;
@@ -150,8 +128,65 @@ function discordlink_update() {
     } catch (Exception $e) {
         log::add('discordlink', 'warning', '[CLEANUP_KO] Erreur lors du nettoyage : ' . $e->getMessage());
     }
+}
 
-    $quickActionPath = $pluginDir . '/data/quickaction.json';
+function discordlink_install() {
+    $info = discordlink::getInfo();
+    $version = $info['pluginVersion'];
+    config::save('pluginVersion', $version, 'discordlink');
+    discordlink_restrictApiToLocalhost();
+    // Aussi appelée à la réactivation du plugin : réglages et actions rapides de l'utilisateur gardés
+    if (config::byKey('socketport', 'discordlink', '') === '') {
+        config::save('socketport', discordlink::SOCKET_PORT, 'discordlink');
+    }
+    if (config::byKey('stripHtml', 'discordlink', '') === '') {
+        config::save('stripHtml', '1', 'discordlink');
+    }
+
+    message::removeAll('discordlink', 'install');
+    message::add('discordlink', sprintf(__('Activation du plugin Discord Link (version %s)', __FILE__), $version), '', 'install');
+
+    discordlink::createCmd();
+    discordlink::setEmoji();
+    discordlink::updateObject();
+    discordlink::createQuickActionFile();
+}
+
+function discordlink_update() {
+    $info = discordlink::getInfo();
+    $version = $info['pluginVersion'];
+    log::add('discordlink', 'info', '---------------------------------------------------------------------');
+    log::add('discordlink', 'info', 'Début de la mise à jour du plugin DiscordLink vers la version ' . $version);
+
+    config::save('pluginVersion', $version, 'discordlink');
+    discordlink_restrictApiToLocalhost();
+
+    // 1. Initialisation et Migration Configuration Globale
+    // ---------------------------------------------------
+    if (config::byKey('socketport', 'discordlink', '') === '') {
+        config::save('socketport', discordlink::SOCKET_PORT, 'discordlink');
+        log::add('discordlink', 'info', '  - Initialisation du port du démon : ' . discordlink::SOCKET_PORT);
+    }
+
+    if (config::byKey('stripHtml', 'discordlink', '') === '') {
+        config::save('stripHtml', '1', 'discordlink');
+        log::add('discordlink', 'info', '  - Initialisation : nettoyage HTML des messages activé par défaut');
+    }
+
+    // Migration de la clé de configuration globale emojy → emoji
+    $oldEmojiConfig = config::byKey('emojy', 'discordlink', null);
+    if ($oldEmojiConfig !== null) {
+        // On ne migre que si la nouvelle clé n'existe pas déjà pour éviter d'écraser des modifications récentes
+        if (config::byKey('emoji', 'discordlink', null) === null) {
+            config::save('emoji', $oldEmojiConfig, 'discordlink');
+            log::add('discordlink', 'info', '  - Configuration globale : emojy → emoji');
+        }
+        config::remove('emojy', 'discordlink');
+    }
+
+    // 2. Vérification du fichier quickaction.json
+    // ------------------------------------------------------------------------------
+    $quickActionPath = dirname(__DIR__) . '/data/quickaction.json';
     if (!file_exists($quickActionPath)) {
         log::add('discordlink', 'info', '  - Création du fichier quickaction.json par défaut');
         discordlink::createQuickActionFile();
@@ -341,7 +376,8 @@ function discordlink_update() {
     }
 
     if (config::byKey('disableUpdateMessage', 'discordlink', 0) == 0) {
-        message::add('discordlink', 'Le plugin DiscordLink a été mis à jour en version ' . $version);
+        message::removeAll('discordlink', 'update');
+        message::add('discordlink', sprintf(__('Mise à jour du plugin Discord Link (version %s)', __FILE__), $version), '', 'update');
     }
 
     log::add('discordlink', 'info', 'Mise à jour terminée avec succès.');

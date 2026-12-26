@@ -18,33 +18,37 @@
 
 require_once dirname(__FILE__) . "/../../../../core/php/core.inc.php";
 
-if (!jeedom::apiAccess(init('apikey'), 'discordlink')) {
-	echo __('Vous n\'êtes pas autorisé à effectuer cette action', __FILE__);
-	log::add('discordlink', 'debug',  'Clé Plugin Invalide');
-	die();
+header('Content-Type: application/json');
+if (!discordlink::checkCallbackApiKey()) {
+	log::add('discordlink', 'warning', '[CALLBACK] Access denied (API key or address not allowed)');
+	http_response_code(403); // sans lui, PHP répond 200 et le démon croit sa clé acceptée
+	echo json_encode(['status' => 'error', 'message' => 'Access denied']);
+	exit;
+}
+// Message redirigé (de HTTP vers HTTPS, par exemple) : il arrive en GET, sans son contenu
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+	log::add('discordlink', 'warning', '[CALLBACK] POST expected (HTTP redirection?)');
+	http_response_code(405);
+	header('Allow: POST');
+	echo json_encode(['status' => 'error', 'message' => 'Method not allowed']);
+	exit;
+}
+$body = file_get_contents('php://input');
+$result = json_decode($body, true);
+if (!is_array($result)) {
+	log::add('discordlink', 'error', '[CALLBACK] Invalid JSON (' . json_last_error_msg() . ', ' . strlen($body) . ' bytes)');
+	http_response_code(400);
+	echo json_encode(['status' => 'error', 'message' => 'Invalid JSON']);
+	exit;
+}
+// Vérification faite par le démon à son démarrage
+if (isset($result['test'])) {
+	echo json_encode(['status' => 'ok']);
+	exit;
 }
 
-if (init('test') != '') {
-	echo 'OK';
-	die();
-}
-
-$rawInput = file_get_contents("php://input");
 $name = init('name');
 log::add('discordlink', 'debug',  'Réception données sur jeediscordlink [' . $name . ']');
-
-$result = json_decode($rawInput, true);
-
-if (json_last_error() !== JSON_ERROR_NONE) {
-	log::add('discordlink', 'error', 'Erreur décodage JSON : ' . json_last_error_msg());
-	log::add('discordlink', 'debug', 'Payload reçu : ' . $rawInput);
-}
-
-
-if (!is_array($result)) {
-	log::add('discordlink', 'debug', 'Format Invalide');
-	die();
-}
 
 switch ($name) {
 
@@ -60,6 +64,7 @@ switch ($name) {
 		break;
 
 	case 'slashCommand':
+		header('Content-Type: text/plain; charset=utf-8'); // texte affiché dans Discord
 		$discordEquipment = eqLogic::byLogicalId($result['channelId'], 'discordlink');
 		log::add('discordlink', 'debug', 'SlashCommand reçue : execType => ' . $result['execType'] . ' request => ' . $result['request'] . ' (User: ' . $result['username'] . ', ID: ' . $result['userId'] . ')');
 

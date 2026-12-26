@@ -104,85 +104,74 @@
 
   function cleanupEmoji() {
     // Remove event listeners to prevent memory leaks
-    if (window.discordLinkEmojiEventHandlers && window.discordLinkEmojiEventHandlers.onClick) {
-      document.body.removeEventListener('click', window.discordLinkEmojiEventHandlers.onClick);
-      window.discordLinkEmojiEventHandlers.onClick = null;
+    document.body.unRegisterEvent('click', 'discordLinkEmojiClick');
+  }
+
+  // Event Delegation : fonction nommée, retirée puis reposée à chaque ouverture de la fenêtre, et retirée par le Core au
+  // changement de page (registerEvent)
+  document.body.unRegisterEvent('click', 'discordLinkEmojiClick').registerEvent('click', function discordLinkEmojiClick(e) {
+    // Save Emoji
+    if (e.target.closest('.eqLogicAction[data-action=saveEmoji]')) {
+      const emojiArray = getAllEmojiValues();
+
+      domUtils.ajax({
+        type: "POST",
+        url: AJAX_URL,
+        data: {
+          action: "saveEmoji",
+          arrayEmoji: JSON.stringify(emojiArray),
+        },
+        dataType: "json",
+        error: function (request, status, error) {
+          handleAjaxError(request, status, error, document.getElementById("div_EmojiAlert"));
+        },
+        success: function (data) {
+          if (data.state != "ok") {
+            jeedomUtils.showAlert({ message: "ERROR", level: "danger" });
+            return;
+          }
+        },
+      });
     }
-  }
 
-  // Event Delegation
-  if (!window.discordLinkEmojiEventHandlers) {
-    window.discordLinkEmojiEventHandlers = {};
-  }
+    // Add Emoji
+    if (e.target.closest('#bt_addEmoji')) {
+      let _cmd = {};
+      addEmojiToTable(_cmd);
+    }
 
-  if (!window.discordLinkEmojiEventHandlers.onClick) {
-    window.discordLinkEmojiEventHandlers.onClick = function (e) {
-      // Save Emoji
-      if (e.target.closest('.eqLogicAction[data-action=saveEmoji]')) {
-        const emojiArray = getAllEmojiValues();
+    // Reset Emoji
+    if (e.target.closest('#bt_reset')) {
+      domUtils.ajax({
+        type: "POST",
+        url: AJAX_URL,
+        data: {
+          action: "resetEmoji",
+        },
+        dataType: "json",
+        error: function (request, status, error) {
+          handleAjaxError(request, status, error, document.getElementById("div_EmojiAlert"));
+        },
+        success: function (data) {
+          if (data.state != "ok") {
+            jeedomUtils.showAlert({ message: "ERROR", level: "danger" });
+            return;
+          }
+          // Refresh table instead of page reload
+          const tableBody = document.querySelector("#table_emoji tbody");
+          if (tableBody) tableBody.innerHTML = '';
+          initEmoji();
+        },
+      });
+    }
 
-        domUtils.ajax({
-          type: "POST",
-          url: AJAX_URL,
-          data: {
-            action: "saveEmoji",
-            arrayEmoji: JSON.stringify(emojiArray),
-          },
-          dataType: "json",
-          error: function (request, status, error) {
-            handleAjaxError(request, status, error, document.getElementById("div_EmojiAlert"));
-          },
-          success: function (data) {
-            if (data.state != "ok") {
-              jeedomUtils.showAlert({ message: "ERROR", level: "danger" });
-              return;
-            }
-          },
-        });
-      }
-
-      // Add Emoji
-      if (e.target.closest('#bt_addEmoji')) {
-        let _cmd = {};
-        addEmojiToTable(_cmd);
-      }
-
-      // Reset Emoji
-      if (e.target.closest('#bt_reset')) {
-        domUtils.ajax({
-          type: "POST",
-          url: AJAX_URL,
-          data: {
-            action: "resetEmoji",
-          },
-          dataType: "json",
-          error: function (request, status, error) {
-            handleAjaxError(request, status, error, document.getElementById("div_EmojiAlert"));
-          },
-          success: function (data) {
-            if (data.state != "ok") {
-              jeedomUtils.showAlert({ message: "ERROR", level: "danger" });
-              return;
-            }
-            // Refresh table instead of page reload
-            const tableBody = document.querySelector("#table_emoji tbody");
-            if (tableBody) tableBody.innerHTML = '';
-            initEmoji();
-          },
-        });
-      }
-
-      // Remove Emoji
-      if (e.target.closest('.emoji-row .emojiAction[data-action=remove]')) {
-        if (typeof modifyWithoutSave !== 'undefined') modifyWithoutSave = true;
-        const tr = e.target.closest('tr');
-        if (tr) tr.remove();
-      }
-    };
-  }
-
-  document.body.removeEventListener('click', window.discordLinkEmojiEventHandlers.onClick);
-  document.body.addEventListener('click', window.discordLinkEmojiEventHandlers.onClick);
+    // Remove Emoji
+    if (e.target.closest('.emoji-row .emojiAction[data-action=remove]')) {
+      if (typeof modifyWithoutSave !== 'undefined') modifyWithoutSave = true;
+      const tr = e.target.closest('tr');
+      if (tr) tr.remove();
+    }
+  });
 
   // Global exposure
   window.initEmoji = initEmoji;

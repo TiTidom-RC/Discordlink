@@ -6,7 +6,9 @@
  */
 
 const express = require("express");
+const crypto = require("crypto");
 const fs = require("fs");
+const { inspect } = require("util");
 const {
   Client,
   GatewayIntentBits,
@@ -130,8 +132,10 @@ const jeedomURL = process.argv[2];
 const logLevelLimit = parseInt(process.argv[4]) || 2000; // Par défaut : Aucun log si non défini
 const pluginKey = process.argv[5];     // argv[5] pluginKey (apiKey)
 const activityStatus = decodeURI(process.argv[6]); // argv[6] joueA
-const listeningPort = process.argv[7] || 3466;      // argv[7] socketport
+const listeningPort = process.argv[7] || 61116;     // argv[7] socketport
 const jeedomExtURL = process.argv[8];               // argv[8] jeedomExtURL
+const pidFile = process.argv[9];                    // argv[9] fichier PID
+const callbackUrl = `${jeedomURL}/plugins/discordlink/core/php/jeediscordlink.php`;
 
 // Flag pour indiquer si le client Discord est prêt (évite les erreurs getChannels avant ready)
 let discordReady = false;
@@ -144,6 +148,13 @@ let knownChannelIds = null;
  * @returns {string}
  */
 const getTimestamp = (date = new Date()) => date.toLocaleString("sv-SE");
+
+/**
+ * Texte sans le token Discord ni la clé API : les logs sont partagés pour le support
+ * @param {string} text
+ * @returns {string}
+ */
+const maskSecrets = (text) => [token, pluginKey].filter(Boolean).reduce((masked, secret) => masked.split(secret).join("***"), String(text));
 
 /**
  * Log a message with a specific level to stdout
@@ -202,9 +213,9 @@ const logger = (text, logLevel = "LOG") => {
       return;
     }
 
-    console.log(`[${getTimestamp()}][${levelLabel}] ${text}`);
+    console.log(`[${getTimestamp()}][${levelLabel}] ${maskSecrets(text)}`);
   } catch (e) {
-    console.log(arguments[0]);
+    console.log(maskSecrets(text));
   }
 };
 
@@ -228,6 +239,7 @@ config.logger(" - argv[5] (pluginKey): " + pluginKey, "DEBUG");
 config.logger(" - argv[6] (activityStatus): " + activityStatus, "DEBUG");
 config.logger(" - argv[7] (listeningPort): " + listeningPort, "DEBUG");
 config.logger(" - argv[8] (jeedomExtURL): " + jeedomExtURL, "DEBUG");
+config.logger(" - argv[9] (pidFile): " + pidFile, "DEBUG");
 
 // Charger la configuration quickaction depuis le répertoire data du plugin
 const path = require("path");
@@ -251,20 +263,21 @@ if (!token) {
 
 /* Routing */
 const app = express();
+// Seul Jeedom utilise ce serveur : clé API du plugin exigée pour chaque requête, avant d'en lire le contenu
+app.use((req, res, next) => {
+  const provided = Buffer.from(req.get("X-Api-Key") || "");
+  const expected = Buffer.from(pluginKey || "");
+  if (expected.length > 0 && provided.length === expected.length && crypto.timingSafeEqual(provided, expected)) {
+    return next();
+  }
+  config.logger(`Requête refusée (clé API absente ou invalide) :: ${req.method} ${req.path}`, "WARNING");
+  res.status(403).json({ error: "Invalid API key" });
+});
 // Increase limit for larger payloads (like images or large embeds)
 app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ extended: true, limit: '5mb' }));
 
 let server = null;
-
-/***** Stop the server *****/
-app.get("/stop", (req, res) => {
-  config.logger("Received stop request via HTTP", "INFO");
-  res.status(200).json({ success: true });
-  setTimeout(() => {
-    gracefulShutdown("HTTP-API");
-  }, 100);
-});
 
 /**
  * Gracefully stop the server and destroy the Discord client
@@ -302,16 +315,6 @@ const gracefulShutdown = (signal) => {
 process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
 process.on("SIGINT", () => gracefulShutdown("SIGINT"));
 
-/***** Restart server *****/
-app.get("/restart", (req, res) => {
-  config.logger("Restart requested via HTTP", "INFO");
-  res.status(200).json({ success: true });
-  // Arrêt propre — Jeedom détecte la chute (heartbeat) et relance automatiquement
-  setTimeout(() => {
-    gracefulShutdown("HTTP-RESTART");
-  }, 100);
-});
-
 /***** Reload QuickAction config *****/
 app.get("/reloadQuickAction", (req, res) => {
   try {
@@ -337,7 +340,8 @@ app.get("/getchannels", async (req, res) => {
 
     // Vérifier si le client Discord est prêt
     if (!discordReady) {
-      config.logger("GetChannels demandé mais Discord pas encore prêt", "WARNING");
+      // Cas normal au démarrage : Jeedom réessaie, et signale lui-même une erreur si la liste n'arrive jamais
+      config.logger("GetChannels demandé mais Discord pas encore prêt", "DEBUG");
       return res.status(503).json({ error: "Discord not ready yet" });
     }
 
@@ -841,7 +845,7 @@ app.post("/sendEmbed", async (req, res) => {
     }
   } catch (error) {
     config.logger("DiscordLink ERROR sendEmbed: " + error.message, "ERROR");
-    console.error(error);
+    console.error(maskSecrets(inspect(error)));
     if (!res.headersSent) {
       res.status(500).json({ error: error.message });
     }
@@ -1180,7 +1184,8 @@ const handleSlashCommand = async ({ channelId, userId, execType, request, userna
 const attachDiscordEvents = () => {
   // Discord.js v14: 'message' → 'messageCreate'
   client.on("messageCreate", (receivedMessage) => {
-    // if (receivedMessage.author === client.user) return;
+    // Notre propre bot, y compris ses réponses aux commandes /jeedom et /clean, que Discord marque comme des webhooks
+    if (receivedMessage.author?.id === client.user?.id) return;
     if (receivedMessage.author?.bot && !receivedMessage.webhookId) {
       // config.logger('⛔ message bot NON autorisé webhookID → ignoré', "DEBUG");
       return;
@@ -1440,19 +1445,19 @@ const attachDiscordEvents = () => {
   // Gestion des erreurs
   client.on("error", (error) => {
     config.logger("Client ERROR :: " + error.message, "ERROR");
-    console.error(error);
+    console.error(maskSecrets(inspect(error)));
   });
 
 };
 
 process.on("unhandledRejection", (error) => {
   config.logger("Unhandled promise rejection: " + error.message, "ERROR");
-  console.error(error);
+  console.error(maskSecrets(inspect(error)));
 });
 
 process.on("uncaughtException", (error) => {
   config.logger("Uncaught Exception: " + error.message, "ERROR");
-  console.error(error);
+  console.error(maskSecrets(inspect(error)));
   process.exit(1);
 });
 
@@ -1481,9 +1486,61 @@ const loadKnownChannels = async () => {
 /* Main */
 
 /**
- * Initialize the Discord client and start the Express server
+ * Jeedom répond et accepte la clé API du plugin
+ * @returns {Promise<boolean>}
+ */
+const checkJeedom = async () => {
+  try {
+    const res = await fetch(callbackUrl, {
+      method: "POST",
+      body: JSON.stringify({ test: 1 }),
+      headers: { "Content-Type": "application/json", "X-Api-Key": pluginKey },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (res.ok) return true;
+    config.logger(`Jeedom refuse le démon (HTTP ${res.status}) : vérifiez l'accès à l'API du plugin`, "ERROR");
+  } catch (error) {
+    config.logger(`Jeedom injoignable (${error.cause?.code || error.message}) : vérifiez la configuration réseau de Jeedom`, "ERROR");
+  }
+  return false;
+};
+
+/**
+ * Lance le démon. Ordre commun aux démons des plugins : port ouvert, Jeedom vérifié, fichier PID écrit (Jeedom voit alors le démon démarré),
+ * puis connexion à Discord.
  */
 const startServer = () => {
+  // 127.0.0.1 : joignable depuis la box seulement. Express appelle aussi cette fonction quand le port ne peut pas être ouvert
+  server = app.listen(config.listeningPort, "127.0.0.1", async (error) => {
+    if (error) {
+      config.logger(`Port ${config.listeningPort} non ouvert : ${error.message}`, "ERROR");
+      process.exit(1);
+    }
+    if (!(await checkJeedom())) {
+      process.exit(1);
+    }
+    // En une fois : Jeedom ne lit jamais un fichier incomplet
+    fs.writeFileSync(`${pidFile}.${process.pid}`, String(process.pid));
+    fs.renameSync(`${pidFile}.${process.pid}`, pidFile);
+    config.logger(`***** Démon :: OK - Listening on port :: ${config.listeningPort} *****`, "INFO");
+    connectDiscord();
+  });
+  server.on("error", (error) => config.logger("Server error: " + error.message, "ERROR"));
+};
+
+// Quelle que soit la fin du démon : seulement son propre fichier, celui d'un autre démon est laissé
+process.on("exit", () => {
+  try {
+    if (fs.readFileSync(pidFile, "utf8").trim() === String(process.pid)) fs.unlinkSync(pidFile);
+  } catch {
+    // Pas de fichier : démon arrêté avant la fin de son démarrage
+  }
+});
+
+/**
+ * Connecte le bot à Discord, avec moins d'intents si Discord les refuse
+ */
+const connectDiscord = () => {
   discordReady = false;
 
   config.logger("***** Lancement BOT Discord.js v14 *****", "INFO");
@@ -1643,29 +1700,7 @@ const startServer = () => {
         });
     });
 
-  /**
-   * Lancement du serveur HTTP (indépendant de Discord)
-   */
-  server = app.listen(config.listeningPort, () => {
-    config.logger(
-      "***** Démon :: OK - Listening on port :: " +
-      server.address().port +
-      " *****",
-      "INFO",
-    );
-  });
 
-  server.on("error", (e) => {
-    if (e.code === "EADDRINUSE") {
-      config.logger(
-        `FATAL ERROR: Port ${config.listeningPort} is already in use`,
-        "ERROR",
-      );
-      process.exit(1);
-    } else {
-      config.logger("Server error: " + e.message, "ERROR");
-    }
-  });
 };
 
 /**
@@ -1674,12 +1709,7 @@ const startServer = () => {
  * @param {Object} jsonData - The data to send
  */
 const httpPost = async (name, jsonData) => {
-  let url =
-    jeedomURL +
-    "/plugins/discordlink/core/php/jeediscordlink.php?apikey=" +
-    pluginKey +
-    "&name=" +
-    name;
+  const url = `${callbackUrl}?name=${name}`;
 
   config.logger("URL envoyée :: " + url, "DEBUG");
   config.logger("DATA envoyées :: " + JSON.stringify(jsonData), "DEBUG");
@@ -1688,7 +1718,7 @@ const httpPost = async (name, jsonData) => {
     const res = await fetch(url, {
       method: "post",
       body: JSON.stringify(jsonData),
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "X-Api-Key": pluginKey },
     });
 
     if (!res.ok) {
