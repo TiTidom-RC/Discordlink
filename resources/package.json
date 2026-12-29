@@ -1,6 +1,6 @@
 {
   "name": "jeedom-discord",
-  "version": "2.2.3",
+  "version": "2.2.6",
   "private": true,
   "description": "Bot Discord pour le plugin Discord Link sur Jeedom - Migré vers Discord.js v14",
   "main": "discordlink.js",
@@ -10,12 +10,12 @@
   "author": "TiTidom",
   "license": "GPL-3.0",
   "dependencies": {
-    "discord.js": "^14.27.0",
-    "express": "^5.2.1"
+    "discord.js": "^14.29.0",
+    "express": "^5.3.0"
   },
   "optionalDependencies": {
-    "bufferutil": "^4.1.0",
-    "utf-8-validate": "^6.0.6",
+    "bufferutil": "^4.3.0",
+    "utf-8-validate": "^6.2.0",
     "zlib-sync": "^0.1.10"
   },
   "engines": {

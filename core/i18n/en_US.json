@@ -6,10 +6,11 @@
         "Impossible d\\'enregistrer le fichier quickaction.json": "Unable to save the quickaction.json file"
     },
     "plugins\/discordlink\/core\/class\/discordlink.class.php": {
+        "Impossible de lancer le démon, vérifiez le log": "Unable to start the daemon; check the log",
+        "Le port %s est déjà utilisé par le plugin « %s » : changez le port de l'un des deux plugins": "Port %s is already in use by the \"%s\" plugin: change the port for one of the two plugins",
+        "Le port %s est déjà utilisé par le programme « %s » : changez le port de l'un des deux": "Port %s is already in use by the program \"%s\": change the port for one of the two",
+        "Le port %s est déjà utilisé par un autre programme : changez le port de l'un des deux": "Port %s is already in use by another program: change the port for one of the two",
         "Veuillez vérifier la configuration": "Please check the configuration"
-    },
-    "plugins\/discordlink\/core\/php\/jeediscordlink.php": {
-        "Vous n\\'êtes pas autorisé à effectuer cette action": "You are not authorized to perform this action."
     },
     "plugins\/discordlink\/core\/template\/dashboard\/cmd.action.message.embed.html": {
         "Couleur (Hexa)": "Color (Hex)",
@@ -164,11 +165,12 @@
         "Visible": "Visible"
     },
     "plugins\/discordlink\/plugin_info\/configuration.php": {
+        "Cocher cette case désactivera les messages de mise à jour du plugin dans le centre de message": "Checking this box will disable plugin update notifications in the message center",
         "Discord": "Discord",
         "Démon": "Demon",
+        "Désactiver les messages de MàJ": "Turn off update notifications",
         "Joue à : ": "Play at: ",
         "Le démon devra être redémarré après la modification de ce paramètre": "The daemon will need to be restarted after changing this setting.",
-        "Ne pas afficher le message de mise à jour": "Do not display the update message",
         "Nettoyer le HTML dans les messages": "Clean up HTML in messages",
         "Plugin": "Plugin",
         "Port Socket Interne": "Internal Port Socket",
@@ -177,6 +179,10 @@
         "Travailler main dans la main avec votre Jeedom": "Working hand in hand with your Jeedom",
         "Version Plugin": "Plugin version",
         "Version du Plugin (A indiquer sur Community)": "Plugin version (to be indicated on Community)",
-        "[ATTENTION] Ne changez ce paramètre qu'en cas de nécessité. (Défaut = 3466)": "[WARNING] Only change this setting if necessary. (Default = 3466)"
+        "[ATTENTION] Ne changez ce paramètre qu'en cas de nécessité. (Défaut = 61116)": "[WARNING] Do not change this setting unless necessary. (Default = 61116)"
+    },
+    "plugins\/discordlink\/plugin_info\/install.php": {
+        "Activation du plugin Discord Link (version %s)": "Enabling the Discord Link plugin (version %s)",
+        "Mise à jour du plugin Discord Link (version %s)": "Discord Link plugin update (version %s)"
     }
 }

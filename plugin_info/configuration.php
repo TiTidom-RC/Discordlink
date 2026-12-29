@@ -34,7 +34,9 @@ if (!isConnect()) {
             </div>
         </div>
         <div class="form-group">
-            <label class="col-lg-3 control-label">{{Ne pas afficher le message de mise à jour}}</label>
+            <label class="col-lg-3 control-label">{{Désactiver les messages de MàJ}}
+                <sup><i class="fas fa-question-circle tooltips" title="{{Cocher cette case désactivera les messages de mise à jour du plugin dans le centre de message}}"></i></sup>
+            </label>
             <div class="col-lg-1">
                 <input type="checkbox" class="configKey" data-l1key="disableUpdateMessage" />
             </div>
@@ -44,10 +46,10 @@ if (!isConnect()) {
         <div class="form-group">
             <label class="col-lg-3 control-label">{{Port Socket Interne}}
                 <sup><i class="fas fa-exclamation-triangle tooltips" style="color:var(--al-warning-color)!important;" title="{{Le démon devra être redémarré après la modification de ce paramètre}}"></i></sup>
-                <sup><i class="fas fa-question-circle tooltips" title="{{[ATTENTION] Ne changez ce paramètre qu'en cas de nécessité. (Défaut = 3466)}}"></i></sup>
+                <sup><i class="fas fa-question-circle tooltips" title="{{[ATTENTION] Ne changez ce paramètre qu'en cas de nécessité. (Défaut = 61116)}}"></i></sup>
             </label>
             <div class="col-lg-1">
-                <input class="configKey form-control" data-l1key="socketport" placeholder="3466" />
+                <input class="configKey form-control" data-l1key="socketport" placeholder="61116" />
             </div>
         </div>
 

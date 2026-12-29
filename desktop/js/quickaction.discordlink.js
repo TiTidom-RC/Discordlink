@@ -30,13 +30,15 @@
             addItem({ type: 'interaction', timeout: 120 });
         });
 
-        document.addEventListener('click', function (e) {
+        // Écouteurs délégués sur document : fonctions nommées, retirées puis reposées à chaque ouverture de la fenêtre, et
+        // retirées par le Core au changement de page (registerEvent)
+        document.unRegisterEvent('click', 'discordLinkQuickActionClick').registerEvent('click', function discordLinkQuickActionClick(e) {
             if (e.target.closest('.removeItem')) {
                 e.target.closest('.quickActionItem').remove();
             }
         });
 
-        document.addEventListener('change', function (e) {
+        document.unRegisterEvent('change', 'discordLinkQuickActionChange').registerEvent('change', function discordLinkQuickActionChange(e) {
             if (e.target.closest('select.typeSelect')) {
                 const typeSelect = e.target.closest('select.typeSelect');
 
