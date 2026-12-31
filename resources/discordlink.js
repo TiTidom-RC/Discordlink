@@ -149,12 +149,63 @@ let knownChannelIds = null;
  */
 const getTimestamp = (date = new Date()) => date.toLocaleString("sv-SE");
 
+const SECRET_MASK = "sEcReT";
+
 /**
- * Texte sans le token Discord ni la clé API : les logs sont partagés pour le support
+ * Règles de masquage, selon la forme dans laquelle un secret est écrit : mêmes règles, dans le même ordre, que discordlink::maskSecrets côté PHP
+ * (cas communs : tests/mask_secrets_common.json)
+ */
+const SECRET_RULES = (() => {
+  const raw = String.raw;
+  /** Mots reconnus en majuscules comme en minuscules, dans une règle où la casse compte ailleurs */
+  const anyCase = (words) => words.replace(/[a-z]/g, (letter) => `[${letter}${letter.toUpperCase()}]`);
+
+  // Noms secrets, seuls ou en fin de nom composé : password, mqtt_password, accessToken, mqttPass…
+  const NAMES = raw`(?:\w*(?:${anyCase("(?:api|private|secret|access)[_-]?key|token|secret|password|passwd|passphrase|pwd|code_?verifier")})`
+    + raw`|(?:\w*(?:_|[a-z](?=P)))?${anyCase("pass")})`;
+  // Les plus courants, noms entiers : pour les écritures avec espaces (« password : abc »), où rien ne distingue un mot de passe d'une phrase
+  const COMMON_NAME = raw`(?<!\[)\b(?:${anyCase("(?:access_?|refresh_?|mcp_?)?token|api[_-]?key|client_?secret|code_?verifier|password|passwd|passphrase|pass|pwd")})`;
+  const NOT_SECRET = raw`(?!(?:${anyCase("null|true|false|none")})(?:[\s&,;)\]}"'\\]|$))`;
+  // Valeur sans guillemets, jusqu'à un séparateur ou un guillemet échappé ou non
+  const VALUE = raw`(?:[^\s&,}\\"']|\\+(?![\\"']))+`;
+  // Début d'une URL, ancré en début de mot : sans cela, temps quadratique sur un long texte à points
+  const SCHEME = raw`(?<![a-zA-Z0-9+.-])[a-zA-Z][a-zA-Z0-9+.-]*:(?:\\?/){2}`;
+
+  return [
+    // Identifiants dans une URL, y compris échappée en JSON : l'URL reste lisible (avant la règle des noms, « token:… » pouvant être un identifiant)
+    [raw`(${SCHEME})[^\s/?#"'@:\\]+:[^\s/?#"']*@`, `$1uSeR:${SECRET_MASK}@`],
+    [raw`(${SCHEME})[^\s/?#"':\\]+@`, "$1uSeR@"],
+    [raw`(\b${anyCase("bearer")}\s+)${VALUE}`, `$1${SECRET_MASK}`],
+    // Argument d'une ligne de commande
+    [raw`(--apikey\s+\\*["']?)${VALUE}`, `$1${SECRET_MASK}`],
+    // Un nom secret et sa valeur, selon la forme écrite. Chaîne : "password":"abc", {'password': 'abc'}, ou \"password\":\"abc\" dans un JSON
+    // contenu dans un autre. \2 : échappement du guillemet ouvrant ; un \ ou un guillemet de la valeur s'écrit alors \2\2\ suivi de ce
+    // caractère. Lue jusqu'au guillemet fermant, ou jusqu'à la fin d'un texte coupé
+    [raw`(\b${NAMES}#?\\*["']?\s*[:=]\s*(\\*)(["']))(?=\S)(?:\2\2\\[\\"']|(?!\2\3)[^])+`, `$1${SECRET_MASK}`],
+    // Nombre : "token":123, remplacé par une chaîne ; ni 0 ni 1 (oui ou non), ni une quantité ("maxToken":4096)
+    [raw`(\b(?!(?:${anyCase("max|min|nb")})[_A-Z])${NAMES}#?(\\*["'])\s*:\s*)${NOT_SECRET}(?![01](?![\w.+-]))[\w.+-]+`, `$1$2${SECRET_MASK}$2`],
+    // Valeur collée, sans guillemets : pwd=abc, token: abc
+    [raw`(\b${NAMES}(?:=|:\s+))${NOT_SECRET}${VALUE}`, `$1${SECRET_MASK}`],
+    // Autres écritures sans guillemets : password:abc, password : abc, password = abc ; ni « a::token::b », ni « == », ni du code ($x)
+    [raw`(${COMMON_NAME}(?:\s*:(?!:)\s*|\s*=(?![=>])\s*))(?!\$)${NOT_SECRET}${VALUE}`, `$1${SECRET_MASK}`],
+  ].map(([pattern, replacement]) => [new RegExp(pattern, "g"), replacement]);
+})();
+
+/**
+ * Texte à écrire dans le log, sans ses secrets (les logs sont partagés pour le support) : token Discord et clé API, par leur valeur, puis mots
+ * de passe, tokens et identifiants d'URL que contiendrait un message, selon leur écriture.
+ * Ne lève jamais d'exception : un texte trop long pour être filtré est remplacé par un message, jamais écrit en clair
  * @param {string} text
  * @returns {string}
  */
-const maskSecrets = (text) => [token, pluginKey].filter(Boolean).reduce((masked, secret) => masked.split(secret).join("***"), String(text));
+const maskSecrets = (text) => {
+  try {
+    const withoutKnownSecrets = [token, pluginKey].filter(Boolean).reduce((masked, secret) => masked.split(secret).join("***"), String(text));
+    return SECRET_RULES.reduce((masked, [pattern, replacement]) => masked.replace(pattern, replacement), withoutKnownSecrets);
+  } catch (e) {
+    return "[contenu masqué : filtrage impossible]";
+  }
+};
 
 /**
  * Log a message with a specific level to stdout

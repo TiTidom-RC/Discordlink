@@ -67,7 +67,7 @@ This is a hybrid **PHP/Node.js** application. Understanding the split is crucial
 ## 🔒 Security
 
 *   Never listen on the network, never add a route without the API key. The daemon is stopped by `SIGTERM`, never by a request.
-*   The Discord token and the API key are never written to a log: `discordlink::maskSecrets()` (PHP), `maskSecrets()` (daemon, applied by `logger`).
+*   The Discord token and the API key are never written to a log: `discordlink::maskSecrets()` (PHP), `maskSecrets()` (daemon, applied by `logger`). Both also mask passwords and tokens found in a message; on the PHP side, any received or sent content written to the log goes through it. Rule shared by several plugins, with its cases (`tests/mask_secrets_common.json`): change it everywhere (`../Documentation/_docs/secret-masking-plan.md`).
 *   Tests (no connection to Discord, `tests/daemonWithoutDiscord.js`): `node --test "tests/*.test.js"` from the repository root, in WSL.
 
 ## 🛠️ Common Tasks
