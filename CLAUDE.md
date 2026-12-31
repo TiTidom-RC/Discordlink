@@ -31,7 +31,7 @@ Plugin Jeedom **Discord Link** (`discordlink`) : communication bidirectionnelle 
 ### Sécurité
 
 - Le démon n'écoute que sur `127.0.0.1` et refuse (403) toute requête sans la clé API : jamais d'écoute sur le réseau, ni de route sans clé. Discord n'appelle jamais le démon, c'est le démon qui se connecte à Discord. Le démon s'arrête par `SIGTERM`, jamais par une requête.
-- Le token Discord et la clé API ne sont jamais écrits dans un log : `discordlink::maskSecrets()` en PHP, `maskSecrets()` dans le démon (appliquée par `logger`).
+- Le token Discord et la clé API ne sont jamais écrits dans un log : `discordlink::maskSecrets()` en PHP, `maskSecrets()` dans le démon (appliquée par `logger`). Les deux masquent aussi les mots de passe et tokens contenus dans un message ; côté PHP, tout contenu reçu ou envoyé écrit dans le log passe par elle. Règle commune à plusieurs plugins, avec ses cas (`tests/mask_secrets_common.json`) : une évolution se fait partout (`../Documentation/_docs/secret-masking-plan.md`).
 - Tests, sans connexion à Discord (`tests/daemonWithoutDiscord.js` ; ne jamais lancer `discordlink.js` directement dans un test), depuis la racine du repo : `wsl -d Debian -- node --test "tests/*.test.js"`.
 
 ## Environnement

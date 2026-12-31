@@ -107,11 +107,48 @@ class discordlink extends eqLogic {
 	}
 
 	/**
-	 * Texte sans le token Discord ni la clé API du plugin : les logs sont partagés pour le support.
+	 * Texte à écrire dans le log, sans ses secrets (les logs sont partagés pour le support) : token Discord et clé API du plugin, par leur
+	 * valeur, puis identifiants d'une URL, jeton « Bearer » et valeur d'une clé sensible (mot de passe, token), selon leur écriture. Mêmes
+	 * règles que le démon (resources/discordlink.js). À appliquer à tout texte saisi ou reçu, jamais au message envoyé.
 	 */
 	public static function maskSecrets(string $_text): string {
 		$secrets = array_filter(array((string) config::byKey('Token', 'discordlink'), (string) jeedom::getApiKey('discordlink')));
-		return str_replace($secrets, '***', $_text);
+		static $patterns = null;
+		if ($patterns === null) {
+			// Noms secrets, seuls ou en fin de nom composé : password, mqtt_password, accessToken, mqttPass…
+			$names = '\w*(?:(?:api|private|secret|access)[_-]?key|token|secret|password|passwd|passphrase|pwd|code_?verifier)|(?:\w*(?:_|(?-i:[a-z](?=P))))?pass';
+			$name = '\b(?:' . $names . ')';
+			// Les plus courants, noms entiers : pour les écritures avec espaces (« password : abc »), où rien ne distingue un mot de passe d'une phrase
+			$commonName = '(?<!\[)\b(?:(?:access_?|refresh_?|mcp_?)?token|api[_-]?key|client_?secret|code_?verifier|password|passwd|passphrase|pass|pwd)';
+			$notSecret = '(?!(?:null|true|false|none)(?:[\s&,;)\]}"\'\\\\]|$))';
+			// Valeur sans guillemets, jusqu'à un séparateur ou un guillemet échappé ou non ; une suite de \ est lue d'un bloc (temps linéaire)
+			$value = '(?:[^\s&,}\\\\"\']|\\\\+(?![\\\\"\']))++';
+			// Début d'une URL, ancré en début de mot : sans cela, temps quadratique sur un long texte à points
+			$scheme = '(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:(?:\\\\?/){2}';
+			$patterns = [
+				// Identifiants dans une URL, y compris échappée en JSON : l'URL reste lisible (avant la règle des noms, « token:… » pouvant être un identifiant)
+				'~(' . $scheme . ')[^\s/?#"\'@:\\\\]+:[^\s/?#"\']*@~i',
+				'~(' . $scheme . ')[^\s/?#"\':\\\\]+@~i',
+				'/(\bbearer\s+)' . $value . '/i',
+				// Argument d'une ligne de commande
+				'/(--apikey\s+\\\\*["\']?)' . $value . '/',
+				// Un nom secret et sa valeur, selon la forme écrite. Chaîne : "password":"abc", {'password': 'abc'}, ou \"password\":\"abc\" dans un JSON
+				// contenu dans un autre. \2 : échappement du guillemet ouvrant ; un \ ou un guillemet de la valeur s'écrit alors \2\2\ suivi de ce
+				// caractère. Lue jusqu'au guillemet fermant, ou jusqu'à la fin d'un texte coupé
+				'/(' . $name . '#?\\\\*["\']?\s*[:=]\s*(\\\\*)(["\']))(?=\S)(?:\2\2\\\\[\\\\"\']|(?!\2\3).)++/is',
+				// Nombre : "token":123, remplacé par une chaîne ; ni 0 ni 1 (oui ou non), ni une quantité ("maxToken":4096)
+				'/(\b(?!(?:max|min|nb)(?-i:[_A-Z]))(?:' . $names . ')#?(\\\\*["\'])\s*:\s*)' . $notSecret . '(?![01](?![\w.+-]))[\w.+-]+/i',
+				// Valeur collée, sans guillemets : pwd=abc, token: abc
+				'/(' . $name . '(?:=|:\s+))' . $notSecret . $value . '/i',
+				// Autres écritures sans guillemets : password:abc, password : abc, password = abc ; ni « a::token::b », ni « == », ni du code ($x)
+				'/(' . $commonName . '(?:\s*:(?!:)\s*|\s*=(?![=>])\s*))(?!\$)' . $notSecret . $value . '/i',
+			];
+		}
+		return preg_replace(
+			$patterns,
+			['$1uSeR:sEcReT@', '$1uSeR@', '$1sEcReT', '$1sEcReT', '$1sEcReT', '$1$2sEcReT$2', '$1sEcReT', '$1sEcReT'],
+			str_replace($secrets, '***', $_text)
+		) ?? '[contenu masqué : filtrage impossible]';
 	}
 
 	public static function reloadQuickAction() {
@@ -126,7 +163,7 @@ class discordlink extends eqLogic {
 				log::add('discordlink', 'warning', 'Rechargement QuickAction : code HTTP inattendu ' . $httpCode);
 			}
 		} catch (Exception $e) {
-			log::add('discordlink', 'warning', 'Impossible de recharger la configuration QuickAction : ' . $e->getMessage());
+			log::add('discordlink', 'warning', 'Impossible de recharger la configuration QuickAction : ' . self::maskSecrets($e->getMessage()));
 		}
 	}
 
@@ -152,7 +189,7 @@ class discordlink extends eqLogic {
 					log::add('discordlink', 'debug', 'Tentative ' . ($attempt + 1) . '/' . $maxRetries . ' : Code HTTP inattendu ' . $httpCode);
 				}
 			} catch (Exception $e) {
-				log::add('discordlink', 'debug', 'Tentative ' . ($attempt + 1) . '/' . $maxRetries . ' échouée: ' . $e->getMessage());
+				log::add('discordlink', 'debug', 'Tentative ' . ($attempt + 1) . '/' . $maxRetries . ' échouée: ' . self::maskSecrets($e->getMessage()));
 			}
 
 			if ($attempt < $maxRetries - 1) {
@@ -342,7 +379,7 @@ class discordlink extends eqLogic {
 				log::add('discordlink', 'info', 'Nettoyage quotidien du channel pour ' . $eqLogic->getName());
 				$cmd->execCmd();
 			} catch (Exception $e) {
-				log::add('discordlink', 'error', 'Erreur lors du nettoyage quotidien pour ' . $eqLogic->getName() . ': ' . $e->getMessage());
+				log::add('discordlink', 'error', 'Erreur lors du nettoyage quotidien pour ' . $eqLogic->getName() . ': ' . self::maskSecrets($e->getMessage()));
 			}
 		}
 	}
@@ -388,7 +425,7 @@ class discordlink extends eqLogic {
 		}
 		if ($response !== false && $response !== '') {
 			// Clé API du plugin changée depuis le lancement du démon, par exemple : il refuse toute requête jusqu'à son redémarrage
-			log::add('discordlink', 'warning', 'Heartbeat réponse inattendue : ' . $response);
+			log::add('discordlink', 'warning', 'Heartbeat réponse inattendue : ' . self::maskSecrets((string) $response));
 		}
 		return false;
 	}
@@ -576,7 +613,7 @@ class discordlink extends eqLogic {
 					try {
 						$cmd->save();
 					} catch (\Throwable $th) {
-						log::add('discordlink', 'error', 'Erreur lors de la sauvegarde de la commande ' . $cmdConfig['label'] . ' (' . $cmdKey . ') pour ' . $eqLogic->getName() . ' : ' . $th->getMessage());
+						log::add('discordlink', 'error', 'Erreur lors de la sauvegarde de la commande ' . $cmdConfig['label'] . ' (' . $cmdKey . ') pour ' . $eqLogic->getName() . ' : ' . self::maskSecrets($th->getMessage()));
 					}
 					$order++;
 				}
@@ -991,9 +1028,9 @@ class discordlinkCmd extends cmd {
 
 		// 3. Nettoyage HTML (si option activée dans la configuration du plugin)
 		if (config::byKey('stripHtml', 'discordlink', '0') == '1') {
-			log::add('discordlink', 'debug', '[stripHTML] Avant nettoyage HTML : ' . preg_replace('/\R/', '\\n', $text));
+			log::add('discordlink', 'debug', '[stripHTML] Avant nettoyage HTML : ' . preg_replace('/\R/', '\\n', discordlink::maskSecrets((string) $text)));
 			$text = self::sanitizeHtmlText($text);
-			log::add('discordlink', 'debug', '[stripHTML] Après nettoyage HTML : ' . preg_replace('/\R/', '\\n', $text));
+			log::add('discordlink', 'debug', '[stripHTML] Après nettoyage HTML : ' . preg_replace('/\R/', '\\n', discordlink::maskSecrets((string) $text)));
 		}
 
 		// 4. Conversion des emojis (uniquement si markdown supporté)

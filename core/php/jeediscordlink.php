@@ -66,7 +66,7 @@ switch ($name) {
 	case 'slashCommand':
 		header('Content-Type: text/plain; charset=utf-8'); // texte affiché dans Discord
 		$discordEquipment = eqLogic::byLogicalId($result['channelId'], 'discordlink');
-		log::add('discordlink', 'debug', 'SlashCommand reçue : execType => ' . $result['execType'] . ' request => ' . $result['request'] . ' (User: ' . $result['username'] . ', ID: ' . $result['userId'] . ')');
+		log::add('discordlink', 'debug', 'SlashCommand reçue : execType => ' . $result['execType'] . ' request => ' . discordlink::maskSecrets((string) $result['request']) . ' (User: ' . $result['username'] . ', ID: ' . $result['userId'] . ')');
 
 		if (!is_object($discordEquipment)) {
 			log::add('discordlink', 'error', 'SlashCommand : Équipement introuvable pour le channel ' . $result['channelId']);
@@ -93,14 +93,14 @@ switch ($name) {
 			// Ce notice est produit par le core lui-même (expression temporaire passée par référence)
 			// et ne peut pas être corrigé côté plugin.
 			$reply = @interactQuery::tryToReply(trim($result['request']), $parameters);
-			log::add('discordlink', 'debug', 'SlashCommand : Réponse brute moteur : ' . json_encode($reply, JSON_UNESCAPED_UNICODE));
+			log::add('discordlink', 'debug', 'SlashCommand : Réponse brute moteur : ' . discordlink::maskSecrets((string) json_encode($reply, JSON_UNESCAPED_UNICODE)));
 
 			if (isset($reply['reply'])) {
 				$responseText = $reply['reply'];
 				if (empty($responseText)) {
 					$responseText = "Jeedom a exécuté la commande mais n'a rien renvoyé.";
 				}
-				log::add('discordlink', 'debug', 'SlashCommand : Réponse envoyée à Discord : ' . $responseText);
+				log::add('discordlink', 'debug', 'SlashCommand : Réponse envoyée à Discord : ' . discordlink::maskSecrets((string) $responseText));
 				echo $responseText;
 			} else {
 				log::add('discordlink', 'error', 'SlashCommand : Pas de champ "reply" dans la réponse du moteur');
@@ -158,7 +158,7 @@ switch ($name) {
 				$return = $scenario_return;
 			}
 			echo $return;
-			log::add('discordlink', 'debug', 'SlashCommand - Réponse scénario : ' . $return);
+			log::add('discordlink', 'debug', 'SlashCommand - Réponse scénario : ' . discordlink::maskSecrets((string) $return));
 		} else {
 			log::add('discordlink', 'warning', 'SlashCommand : Commande inconnue "' . $result['execType'] . '"');
 			echo "Commande inconnue";
@@ -247,7 +247,7 @@ switch ($name) {
 		break;
 
 	default:
-		log::add('discordlink', 'warning', 'Route inconnue reçue : "' . $name . '" - payload : ' . json_encode($result, JSON_UNESCAPED_UNICODE));
+		log::add('discordlink', 'warning', 'Route inconnue reçue : "' . $name . '" - payload : ' . discordlink::maskSecrets((string) json_encode($result, JSON_UNESCAPED_UNICODE)));
 		die();
 }
 
@@ -283,9 +283,9 @@ function updateCommand($name, $_value, $_logicalId, $_discordEquipment, $_update
 			}
 		}
 	} catch (Exception $e) {
-		log::add('discordlink', 'info',  ' [' . $name . '] erreur_1: ' . $e);
+		log::add('discordlink', 'info',  ' [' . $name . '] erreur_1: ' . discordlink::maskSecrets((string) $e));
 	} catch (Error $e) {
-		log::add('discordlink', 'info',  ' [' . $name . '] erreur_2: ' . $e);
+		log::add('discordlink', 'info',  ' [' . $name . '] erreur_2: ' . discordlink::maskSecrets((string) $e));
 	}
 }
 
@@ -303,7 +303,7 @@ function getASK($_value, $_channelId, $_request) {
 	}
 
 	$requestLog = is_array($_request) ? json_encode($_request, JSON_UNESCAPED_UNICODE) : $_request;
-	log::add('discordlink', 'debug', 'ASK : Request :"' . $requestLog . '" || Response : "' . $value . '"');
+	log::add('discordlink', 'debug', 'ASK : Request :"' . discordlink::maskSecrets((string) $requestLog) . '" || Response : "' . discordlink::maskSecrets((string) $value) . '"');
 
 	$cmd->askResponse($value);
 }

@@ -16,6 +16,7 @@ class log {
     public static function add($plugin, $level, $message, $logicalId = '') { file_put_contents(__DIR__ . '/log', "$plugin|$level|$message\\n", FILE_APPEND); }
 }
 class discordlink {
+    public static function maskSecrets($text) { return str_replace('zq1', '***', $text); }
     public static function checkCallbackApiKey() { return ($_SERVER['HTTP_X_API_KEY'] ?? '') === '${API_KEY}'; }
 }
 function init($name, $default = '') { return $_GET[$name] ?? $default; }
