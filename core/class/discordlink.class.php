@@ -905,8 +905,68 @@ class discordlinkCmd extends cmd {
 
 	/*     * ************************* Attributes ****************************** */
 
+	/** Fonctions de Jeedom et de PHP calculées dans un message, en plus de celles de l'utilisateur (userFunction) */
+	const TEXT_FUNCTIONS = array(
+		// Jeedom : historique et états
+		'average', 'averageBetween', 'averageTemporal', 'averageTemporalBetween', 'max', 'maxBetween', 'min', 'minBetween', 'median', 'avg',
+		'tendance', 'statistics', 'statisticsBetween', 'stateChanges', 'stateChangesBetween', 'stateDuration', 'lastStateDuration',
+		'lastChangeStateDuration', 'duration', 'durationBetween', 'lastBetween', 'age', 'collectDate', 'lastCommunication',
+		'lastScenarioExecution', 'scenario', 'eqEnable', 'genericType',
+		// Jeedom : variables, temps et divers
+		'variable', 'tag', 'trigger', 'triggerId', 'triggerValue', 'name', 'sun', 'odd', 'round', 'time', 'time_op', 'time_between',
+		'time_diff', 'formatTime', 'randText', 'randomColor', 'color_gradient', 'convertDuration', 'date_fr', 'sanitizeAccent', 'sizeFormat',
+		'br2nl',
+		// Dates
+		'date', 'gmdate', 'strtotime', 'mktime', 'gmmktime', 'checkdate', 'idate', 'cal_days_in_month', 'easter_date', 'easter_days',
+		// Calculs
+		'abs', 'ceil', 'floor', 'intval', 'floatval', 'fmod', 'intdiv', 'sqrt', 'pow', 'exp', 'log', 'pi', 'rand', 'mt_rand', 'random_int',
+		'number_format', 'is_numeric', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2', 'deg2rad', 'rad2deg', 'hexdec', 'dechex',
+		'bindec', 'decbin', 'octdec', 'decoct', 'base_convert',
+		// Textes
+		'strtoupper', 'strtolower', 'ucfirst', 'lcfirst', 'ucwords', 'trim', 'ltrim', 'rtrim', 'str_replace', 'str_ireplace', 'substr',
+		'substr_count', 'substr_replace', 'strlen', 'strpos', 'stripos', 'strrpos', 'strstr', 'stristr', 'strrchr', 'strrev', 'strcmp',
+		'strcasecmp', 'str_pad', 'str_repeat', 'str_word_count', 'wordwrap', 'nl2br', 'strip_tags', 'htmlspecialchars',
+		'htmlspecialchars_decode', 'htmlentities', 'html_entity_decode', 'sprintf', 'mb_strtoupper', 'mb_strtolower', 'mb_substr', 'mb_strlen',
+		'mb_strpos', 'mb_convert_case', 'preg_replace', 'preg_match',
+		// Encodage
+		'urlencode', 'rawurlencode', 'urldecode', 'rawurldecode', 'base64_encode', 'base64_decode', 'bin2hex', 'md5', 'sha1', 'crc32', 'hash',
+		'uniqid',
+	);
+
 	/*     * *********************** Static Methods *************************** */
 
+	/**
+	 * Calcule les formules d'un texte (TEXT_FUNCTIONS) avec Jeedom, de la plus imbriquée à la plus extérieure, puis remplace ses tags
+	 * (#heure#...) et ses commandes. Une autre fonction, ou une formule que Jeedom ne sait pas calculer, reste écrite telle quelle.
+	 *
+	 * @param string $_text
+	 * @return string
+	 */
+	private static function evaluateText($_text) {
+		$functions = array_map('strtolower', self::TEXT_FUNCTIONS);
+		// Parenthèses déjà traitées, remises à la fin
+		$brackets = array('(', ')');
+		$marks = array("\u{E000}", "\u{E001}");
+		$text = trim($_text);
+		do {
+			// Noms de fonctions lus comme le Core (scenarioExpression::setTags)
+			$text = preg_replace_callback('/([a-zA-Z][a-zA-Z1-9_]*)?\([^()]*\)/', function ($_match) use ($functions, $brackets, $marks) {
+				$formula = $result = $_match[0];
+				$name = $_match[1] ?? '';
+				// Un nom que ni PHP ni Jeedom ne connaissent peut être une fonction de l'utilisateur, que Jeedom charge lui-même
+				if (in_array(strtolower($name), $functions, true) || ($name !== '' && !function_exists($name) && !method_exists('scenarioExpression', $name))) {
+					try {
+						$result = scenarioExpression::setTags($formula);
+					} catch (\Throwable $e) {
+						log::add('discordlink', 'debug', 'Formule non calculée : ' . discordlink::maskSecrets($e->getMessage()));
+					}
+				}
+				return str_replace($brackets, $marks, (string) $result);
+			}, $text, -1, $count) ?? $text;
+		} while ($count > 0);
+		$tags = scenarioExpression::getRequestTags($text);
+		return cmd::cmdToValue(str_replace($marks, $brackets, str_replace(array_keys($tags), $tags, $text)));
+	}
 
 	/*     * ********************* Instance Methods ************************* */
 
@@ -1007,8 +1067,8 @@ class discordlinkCmd extends cmd {
 	 * Traitement unifié du texte pour les messages et embeds Discord.
 	 *
 	 * Pipeline :
-	 * 1. Remplacement des tags Jeedom (#[...]#)
-	 * 2. Décodage du texte aléatoire ({...})
+	 * 1. Formules et tags Jeedom (evaluateText)
+	 * 2. Décodage du texte aléatoire ([a|b]) et des conditions ({(...) ?a:b})
 	 * 3. Nettoyage HTML — html_entity_decode + <br> → espace + strip_tags + normalisation espaces, hors blocs de code Markdown (si option activée)
 	 * 4. Conversion des emojis personnalisés (emo_...) — uniquement si $_supportMarkdown est vrai
 	 * 5. Remplacement des sauts de ligne (| -> \n)
@@ -1020,10 +1080,10 @@ class discordlinkCmd extends cmd {
 	private function formatDiscordText($_text, $_supportMarkdown = false) {
 		if (empty($_text)) return $_text;
 
-		// 1. Remplacement des tags
-		$text = scenarioExpression::setTags($_text);
+		// 1. Formules et tags Jeedom
+		$text = self::evaluateText($_text);
 
-		// 2. Décodage du texte aléatoire
+		// 2. Décodage du texte aléatoire et des conditions
 		$text = self::decodeRandomText($text);
 
 		// 3. Nettoyage HTML (si option activée dans la configuration du plugin)
@@ -1104,7 +1164,7 @@ class discordlinkCmd extends cmd {
 		$rawFiles = "";
 		if (isset($_options['files'])) {
 			$rawFiles = is_array($_options['files']) ? implode(',', $_options['files']) : (string)$_options['files'];
-			$rawFiles = scenarioExpression::setTags($rawFiles);
+			$rawFiles = self::evaluateText($rawFiles);
 		}
 
 		$message = isset($_options['message']) ? $_options['message'] : "";
@@ -1266,7 +1326,7 @@ class discordlinkCmd extends cmd {
 				if (is_array($_options['files'])) {
 					$files = $_options['files'];
 				} else {
-					$filesRaw = scenarioExpression::setTags($_options['files']);
+					$filesRaw = self::evaluateText($_options['files']);
 					$splits = explode(',', $filesRaw);
 					foreach ($splits as $f) {
 						$clean = trim($f);
@@ -1283,7 +1343,7 @@ class discordlinkCmd extends cmd {
 
 		// Traitement de l'URL uniquement si c'est une chaîne (embed standard) ; si c'est un tableau (mode ASK), on laisse tel quel
 		if (is_string($url)) {
-			// Remplacement des tags uniquement, sans emojis
+			// Sans emojis
 			$url = $this->formatDiscordText($url, false);
 		}
 
@@ -1344,7 +1404,7 @@ class discordlinkCmd extends cmd {
 				if (count($match) != 4) {
 					continue;
 				}
-				$replace[$match[0]] = (jeedom::evaluateExpression($match[1])) ? trim($match[2]) : trim($match[3]);
+				$replace[$match[0]] = (evaluate($match[1])) ? trim($match[2]) : trim($match[3]);
 			}
 		}
 		return str_replace(array_keys($replace), $replace, $return);
