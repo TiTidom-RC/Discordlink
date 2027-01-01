@@ -37,6 +37,7 @@ This is a hybrid **PHP/Node.js** application. Understanding the split is crucial
 
 ### Jeedom Integration (PHP)
 *   **Logging**: ALWAYS use `log::add('discordlink', $level, $message)`. Levels: `debug`, `info`, `warning`, `error`.
+*   **Formulas and Jeedom tags of a message** (`date()`, `#heure#`): handled by `discordlinkCmd::evaluateText()` only, no `setTags()` nor `evaluateExpression()` elsewhere. A function useful in a message is added to `TEXT_FUNCTIONS`.
 *   **Database**: Use `eqLogic::byLogicalId` or `config::byKey` to retrieve settings/objects.
 *   **Daemon Management**: The class implements `deamon_info`, `deamon_start`, `deamon_stop` (Note: Jeedom legacy typo `deamon` is often used in method names, check context).
 *   **Properties of the plugin classes extending `eqLogic` or `cmd`**: their name always starts with `_`, static ones included. The Core (`DB::getFields`) takes any other property for a column of the `eqLogic` or `cmd` table, and saving an equipment or a command fails ("Unknown column …"). Local variables and constants are not concerned.
@@ -67,7 +68,7 @@ This is a hybrid **PHP/Node.js** application. Understanding the split is crucial
 ## 🔒 Security
 
 *   Never listen on the network, never add a route without the API key. The daemon is stopped by `SIGTERM`, never by a request.
-*   The Discord token and the API key are never written to a log: `discordlink::maskSecrets()` (PHP), `maskSecrets()` (daemon, applied by `logger`).
+*   The Discord token and the API key are never written to a log: `discordlink::maskSecrets()` (PHP), `maskSecrets()` (daemon, applied by `logger`). Both also mask passwords and tokens found in a message; on the PHP side, any received or sent content written to the log goes through it. Rule shared by several plugins, with its cases (`tests/mask_secrets_common.json`): change it everywhere (`../Documentation/_docs/secret-masking-plan.md`).
 *   Tests (no connection to Discord, `tests/daemonWithoutDiscord.js`): `node --test "tests/*.test.js"` from the repository root, in WSL.
 
 ## 🛠️ Common Tasks

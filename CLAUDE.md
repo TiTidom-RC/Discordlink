@@ -31,7 +31,7 @@ Plugin Jeedom **Discord Link** (`discordlink`) : communication bidirectionnelle 
 ### Sécurité
 
 - Le démon n'écoute que sur `127.0.0.1` et refuse (403) toute requête sans la clé API : jamais d'écoute sur le réseau, ni de route sans clé. Discord n'appelle jamais le démon, c'est le démon qui se connecte à Discord. Le démon s'arrête par `SIGTERM`, jamais par une requête.
-- Le token Discord et la clé API ne sont jamais écrits dans un log : `discordlink::maskSecrets()` en PHP, `maskSecrets()` dans le démon (appliquée par `logger`).
+- Le token Discord et la clé API ne sont jamais écrits dans un log : `discordlink::maskSecrets()` en PHP, `maskSecrets()` dans le démon (appliquée par `logger`). Les deux masquent aussi les mots de passe et tokens contenus dans un message ; côté PHP, tout contenu reçu ou envoyé écrit dans le log passe par elle. Règle commune à plusieurs plugins, avec ses cas (`tests/mask_secrets_common.json`) : une évolution se fait partout (`../Documentation/_docs/secret-masking-plan.md`).
 - Tests, sans connexion à Discord (`tests/daemonWithoutDiscord.js` ; ne jamais lancer `discordlink.js` directement dans un test), depuis la racine du repo : `wsl -d Debian -- node --test "tests/*.test.js"`.
 
 ## Environnement
@@ -42,7 +42,7 @@ Plugin Jeedom **Discord Link** (`discordlink`) : communication bidirectionnelle 
 
 ## Workflow Git
 
-- **Commits** : faits exclusivement par l'utilisateur via GitHub Desktop. Ne jamais commiter, pousser ni ouvrir de PR soi-même. En fin de tâche, lister les fichiers modifiés. Quand c'est utile pour garder des commits propres et séparés (par exemple avant d'enchaîner sur une autre tâche), signaler que c'est le bon moment pour committer, en précisant le périmètre du commit.
+- **Commits** : faits exclusivement par l'utilisateur via GitHub Desktop. Ne jamais commiter, pousser ni fusionner soi-même. Une PR se crée (`gh pr create`) seulement à la demande de l'utilisateur, qui la relit et la fusionne : titre `vX.Y.Z` pour un plugin, description courte en français, sans mention d'IA ni donnée privée (nom de machine, adresse). En fin de tâche, lister les fichiers modifiés. Quand c'est utile pour garder des commits propres et séparés (par exemple avant d'enchaîner sur une autre tâche), signaler que c'est le bon moment pour committer, en précisant le périmètre du commit.
 - Branches : `dev` → PR vers `beta` → stable. La CI tourne sur les PR vers `beta`.
 - `core/i18n/*.json` est généré par le workflow `translations.yml` : ne jamais l'éditer à la main.
 
@@ -59,6 +59,7 @@ Plugin Jeedom **Discord Link** (`discordlink`) : communication bidirectionnelle 
 
 ## Conventions et patterns
 
+- Formules et tags Jeedom d'un message (`date()`, `#heure#`) : traités par `discordlinkCmd::evaluateText()` seulement, pas de `setTags()` ni d'`evaluateExpression()` ailleurs. Une fonction utile dans un message s'ajoute à `TEXT_FUNCTIONS`.
 - PHP : `log::add('discordlink', $level, $message)` (`debug`, `info`, `warning`, `error`) ; `eqLogic::byLogicalId`, `config::byKey`… Ne jamais réimplémenter une fonction du Core : chercher d'abord dans `../Jeedom/core`. Traductions : `__('...', __FILE__)`, en français uniquement.
 - Node : tout le code doit être compatible `discord.js` v14 (Intents, Partials, bitfields).
 - Ajouter une commande du bot : logique dans `resources/discordlink.js` ; si elle doit agir sur Jeedom, ajouter le cas correspondant dans `core/php/jeediscordlink.php` ; si elle lance un scénario, vérifier le passage des variables.
