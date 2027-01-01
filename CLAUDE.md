@@ -59,6 +59,7 @@ Plugin Jeedom **Discord Link** (`discordlink`) : communication bidirectionnelle 
 
 ## Conventions et patterns
 
+- Formules et tags Jeedom d'un message (`date()`, `#heure#`) : traités par `discordlinkCmd::evaluateText()` seulement, pas de `setTags()` ni d'`evaluateExpression()` ailleurs. Une fonction utile dans un message s'ajoute à `TEXT_FUNCTIONS`.
 - PHP : `log::add('discordlink', $level, $message)` (`debug`, `info`, `warning`, `error`) ; `eqLogic::byLogicalId`, `config::byKey`… Ne jamais réimplémenter une fonction du Core : chercher d'abord dans `../Jeedom/core`. Traductions : `__('...', __FILE__)`, en français uniquement.
 - Node : tout le code doit être compatible `discord.js` v14 (Intents, Partials, bitfields).
 - Ajouter une commande du bot : logique dans `resources/discordlink.js` ; si elle doit agir sur Jeedom, ajouter le cas correspondant dans `core/php/jeediscordlink.php` ; si elle lance un scénario, vérifier le passage des variables.
