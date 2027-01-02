@@ -8,7 +8,6 @@ class config { public static function byKey($key, $plugin = 'core', $default = '
 class log { public static function add($log, $level, $message, $logicalId = '') {} }
 class jeedom { public static function getApiKey($plugin = 'core') { return ''; } }
 class eqLogic { public function getConfiguration($key, $default = '') { return $default; } public function getDefaultColor() { return '#000000'; } }
-class interactDef { public static function generateTextVariant($text) { return [preg_replace('/\[([^|\]]*)\|[^\]]*\]/', '$1', $text)]; } }
 class dataStore {
     public static $values = ['text' => 'simple', 'raw' => 'notListed(x)'];
     private $value;
@@ -67,17 +66,29 @@ if ($broken) {
     exit('OK');
 }
 
-// Formules, tags, valeurs, hasard et conditions
+// Formules, tags et valeurs
 foreach ([
     "il est #heure#h, #12# degrés, an #annee#" => "il est {$hour}h, 19 degrés, an $year",
     "Mon API (date('Y',#timestamp#))" => "Mon API ($year)",
     "date('Y') round(10/4,1) STRTOUPPER(abc) variable(text) variable(none,\"OK\")" => "$year 2.5 ABC simple \"OK\"",
     "strtoupper(trim(substr(bonjour,0,3))) date('Y',strtotime('tomorrow'))" => 'BON ' . date('Y', strtotime('tomorrow')),
-    "{(#12# > 5) ?grand:petit} {(#heure# < 0) ?oui:non}" => 'grand non',
-    "[bonjour|salut] à tous|ligne 2" => "bonjour à tous\nligne 2",
     "hello(Jeedom) (une (parenthèse) imbriquée) [lien](https://a.fr/x_(y))" => 'Salut Jeedom (une (parenthèse) imbriquée) [lien](https://a.fr/x_(y))',
     "2 mail(s), 3 fichier(s) à #heure#h" => "2 mail(s), 3 fichier(s) à {$hour}h",
 ] as $text => $expected) { $check($text, $expected, $message($text)); }
+// Textes au hasard : chaque choix sort, les autres crochets, les liens et une condition écrite dans le texte ne changent pas
+foreach ([
+    '[Bonjour|Salut] à tous|ligne 2' => ["Bonjour à tous\nligne 2", "Salut à tous\nligne 2"],
+    "[L'entrée : 10:30|(rue)\nligne 2] [a|a]" => ["(rue)\nligne 2 a", "L'entrée : 10:30 a"],
+    '[ALERTE] [a|b] (rue), voici [le lien](https://a.fr)' => ['[ALERTE] a (rue), voici [le lien](https://a.fr)', '[ALERTE] b (rue), voici [le lien](https://a.fr)'],
+    'l1|[Météo | Le Monde](<https://a.fr>)|[Météo | Le Monde](page.md) l2|l3' => ["l1\n[Météo | Le Monde](<https://a.fr>)\n[Météo | Le Monde](page.md) l2\nl3"],
+    '[seul] a [lien](x)|b' => ["[seul] a [lien](x)\nb"],
+    '{(#12# > 5) ?grand:petit}' => ['{(19 > 5) ?grand:petit}'],
+] as $text => $expected) {
+    $results = [];
+    for ($i = 0; $i < 60; $i++) { $results[$message($text)] = true; }
+    ksort($results);
+    $check($text, $expected, array_keys($results));
+}
 $check('#timestamp#', 1, preg_match('/^Mon API \(\d{10}\)$/', $message('Mon API (#timestamp#)')));
 
 // Fonction absente de la liste : texte inchangé, seule ou mêlée à une autre

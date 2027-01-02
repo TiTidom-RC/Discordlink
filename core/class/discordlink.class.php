@@ -132,10 +132,10 @@ class discordlink extends eqLogic {
 				'/(\bbearer\s+)' . $value . '/i',
 				// Argument d'une ligne de commande
 				'/(--apikey\s+\\\\*["\']?)' . $value . '/',
-				// Un nom secret et sa valeur, selon la forme écrite. Chaîne : "password":"abc", {'password': 'abc'}, ou \"password\":\"abc\" dans un JSON
+				// Un nom secret et sa valeur, selon la forme écrite. Chaîne : "password":"abc", 'password' => 'abc', {'password': 'abc'}, ou \"password\":\"abc\" dans un JSON
 				// contenu dans un autre. \2 : échappement du guillemet ouvrant ; un \ ou un guillemet de la valeur s'écrit alors \2\2\ suivi de ce
 				// caractère. Lue jusqu'au guillemet fermant, ou jusqu'à la fin d'un texte coupé
-				'/(' . $name . '#?\\\\*["\']?\s*[:=]\s*(\\\\*)(["\']))(?=\S)(?:\2\2\\\\[\\\\"\']|(?!\2\3).)++/is',
+				'/(' . $name . '#?\\\\*["\']?\s*(?::|=>?)\s*(\\\\*)(["\']))(?=\S)(?:\2\2\\\\[\\\\"\']|(?!\2\3).)++/is',
 				// Nombre : "token":123, remplacé par une chaîne ; ni 0 ni 1 (oui ou non), ni une quantité ("maxToken":4096)
 				'/(\b(?!(?:max|min|nb)(?-i:[_A-Z]))(?:' . $names . ')#?(\\\\*["\'])\s*:\s*)' . $notSecret . '(?![01](?![\w.+-]))[\w.+-]+/i',
 				// Valeur collée, sans guillemets : pwd=abc, token: abc
@@ -1068,10 +1068,10 @@ class discordlinkCmd extends cmd {
 	 *
 	 * Pipeline :
 	 * 1. Formules et tags Jeedom (evaluateText)
-	 * 2. Décodage du texte aléatoire ([a|b]) et des conditions ({(...) ?a:b})
+	 * 2. Choix des textes au hasard ([a|b])
 	 * 3. Nettoyage HTML — html_entity_decode + <br> → espace + strip_tags + normalisation espaces, hors blocs de code Markdown (si option activée)
 	 * 4. Conversion des emojis personnalisés (emo_...) — uniquement si $_supportMarkdown est vrai
-	 * 5. Remplacement des sauts de ligne (| -> \n)
+	 * 5. Remplacement des sauts de ligne (| -> \n), sauf dans le texte d'un lien
 	 *
 	 * @param string $_text Le texte à traiter
 	 * @param bool $_supportMarkdown Si le champ cible supporte le Markdown/les emojis personnalisés (défaut : false)
@@ -1083,7 +1083,7 @@ class discordlinkCmd extends cmd {
 		// 1. Formules et tags Jeedom
 		$text = self::evaluateText($_text);
 
-		// 2. Décodage du texte aléatoire et des conditions
+		// 2. Choix des textes au hasard
 		$text = self::decodeRandomText($text);
 
 		// 3. Nettoyage HTML (si option activée dans la configuration du plugin)
@@ -1098,8 +1098,8 @@ class discordlinkCmd extends cmd {
 			$text = discordlink::emojiConvert($text);
 		}
 
-		// 5. Remplacement des sauts de ligne
-		$text = str_replace('|', "\n", $text);
+		// 5. Remplacement des sauts de ligne, sauf dans le texte d'un lien [texte](adresse)
+		$text = preg_replace('/\|(?![^\[\]]*\]\()/', "\n", $text) ?? $text;
 
 		return $text;
 	}
@@ -1388,26 +1388,14 @@ class discordlinkCmd extends cmd {
 		);
 	}
 
+	/**
+	 * Choisit un texte au hasard dans chaque [Bonjour|Salut]. Un lien Markdown, [texte](adresse), n'est pas modifié.
+	 */
 	public static function decodeRandomText(string $_text): string {
-		$return = $_text;
-		// Vérifie que le | est réellement à l'intérieur de crochets (syntaxe Jeedom [opt A|opt B])
-		// Évite la collision avec le Markdown Discord `[texte](url)` ou les séparateurs courants
-		if (preg_match('/\[[^\[\]]*\|[^\[\]]*\]/', $_text)) {
-			$replies = interactDef::generateTextVariant($_text);
-			$random = rand(0, count($replies) - 1);
-			$return = $replies[$random];
-		}
-		preg_match_all('/{\((.*?)\) \?(.*?):(.*?)}/', $return, $matches, PREG_SET_ORDER, 0);
-		$replace = array();
-		if (is_array($matches) && count($matches) > 0) {
-			foreach ($matches as $match) {
-				if (count($match) != 4) {
-					continue;
-				}
-				$replace[$match[0]] = (evaluate($match[1])) ? trim($match[2]) : trim($match[3]);
-			}
-		}
-		return str_replace(array_keys($replace), $replace, $return);
+		return preg_replace_callback('/\[([^\[\]]*\|[^\[\]]*)\](?!\()/', function ($_match) {
+			$choices = explode('|', $_match[1]);
+			return $choices[array_rand($choices)];
+		}, $_text) ?? $_text;
 	}
 
 	public function buildDaemonInfo($_options = array()) {
