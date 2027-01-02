@@ -178,10 +178,10 @@ const SECRET_RULES = (() => {
     [raw`(\b${anyCase("bearer")}\s+)${VALUE}`, `$1${SECRET_MASK}`],
     // Argument d'une ligne de commande
     [raw`(--apikey\s+\\*["']?)${VALUE}`, `$1${SECRET_MASK}`],
-    // Un nom secret et sa valeur, selon la forme écrite. Chaîne : "password":"abc", {'password': 'abc'}, ou \"password\":\"abc\" dans un JSON
+    // Un nom secret et sa valeur, selon la forme écrite. Chaîne : "password":"abc", 'password' => 'abc', {'password': 'abc'}, ou \"password\":\"abc\" dans un JSON
     // contenu dans un autre. \2 : échappement du guillemet ouvrant ; un \ ou un guillemet de la valeur s'écrit alors \2\2\ suivi de ce
     // caractère. Lue jusqu'au guillemet fermant, ou jusqu'à la fin d'un texte coupé
-    [raw`(\b${NAMES}#?\\*["']?\s*[:=]\s*(\\*)(["']))(?=\S)(?:\2\2\\[\\"']|(?!\2\3)[^])+`, `$1${SECRET_MASK}`],
+    [raw`(\b${NAMES}#?\\*["']?\s*(?::|=>?)\s*(\\*)(["']))(?=\S)(?:\2\2\\[\\"']|(?!\2\3)[^])+`, `$1${SECRET_MASK}`],
     // Nombre : "token":123, remplacé par une chaîne ; ni 0 ni 1 (oui ou non), ni une quantité ("maxToken":4096)
     [raw`(\b(?!(?:${anyCase("max|min|nb")})[_A-Z])${NAMES}#?(\\*["'])\s*:\s*)${NOT_SECRET}(?![01](?![\w.+-]))[\w.+-]+`, `$1$2${SECRET_MASK}$2`],
     // Valeur collée, sans guillemets : pwd=abc, token: abc
